@@ -1,7 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useEffect, useRef, useState, type ChangeEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type ChangeEvent } from "react";
 import demoInventory from "../../public/demo/analyze.json";
 import demoPlan from "../../public/demo/plan.json";
 import {
@@ -11,7 +11,8 @@ import {
 import { mealCalendar } from "@/components/ui/calendar";
 import { STATUS_COLORS, summarize, withDerived } from "@/lib/rules";
 import { useFridgeStore, validItems, validPlan } from "@/lib/store";
-import type { Item, PlanResponse, Status } from "@/lib/types";
+import { ZONES, type Item, type PlanResponse, type Status, type Zone } from "@/lib/types";
+import { shelfLabel, SpatialReviewContext } from "@/components/ui/SpatialReview";
 import { EmptyState, SceneBoundary, SceneFallback, StatusDot, StatusPill, STATUS_LABEL } from "@/components/ui/FridgeUI";
 
 const FridgeScene = dynamic(() => import("@/components/three/FridgeScene"), {
@@ -22,7 +23,7 @@ const FridgeScene = dynamic(() => import("@/components/three/FridgeScene"), {
 const TABS = ["Fridge", "3D", "Plan", "Impact"] as const;
 type Tab = typeof TABS[number];
 type Task = "scan" | "plan" | "notify";
-type Notice = { kind: "info" | "error"; text: string; demoRetry?: "scan" | "plan" };
+type Notice = { kind: "info" | "error"; text: string; demoRetry?: boolean };
 const TAB_ICON = { Fridge: "▤", "3D": "◇", Plan: "≡", Impact: "↗" };
 const PROGRESS: Record<Task, string[]> = {
   scan: ["Reading labels…", "Looking for visible food…", "Estimating what to use first…"],
@@ -84,7 +85,9 @@ function MealCards({ plan, items }: { plan: PlanResponse; items: Item[] }) {
       <div className="meal-top"><span>{day.label}</span><span>{day.minutes} min</span></div>
       <h3>{day.dish}</h3>
       {uses.length > 0 && <ul className="ingredient-list" aria-label="Uses from your fridge">
-        {uses.map((item) => <li key={item.id}><StatusDot status={item.status} />{item.name}</li>)}
+        {uses.map((item) => <li key={item.id}><StatusDot status={item.status} />
+          <span>{item.name}<small className="muted"> · {shelfLabel(item.zone)}</small></span>
+        </li>)}
       </ul>}
       {day.missing_ingredients.length > 0 && <p><strong>Need:</strong> {day.missing_ingredients.join(", ")}</p>}
       <p className="meal-why">{day.why}</p>
@@ -109,12 +112,15 @@ export default function Home() {
   const [focused, setFocused] = useState<string | null>(null);
   const [undoItem, setUndoItem] = useState<Item | null>(null);
   const [sceneVersion, setSceneVersion] = useState(0);
+  const [shelfReview, setShelfReview] = useState<{ itemId: string; zone: Zone } | null>(null);
+  const reviewPanel = useRef<HTMLElement>(null);
   const lock = useRef(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const switched = useRef(false);
   const itemRows = useRef(new Map<string, HTMLLIElement>());
 
   const demo = mode === true;
+  const sampleInventory = photoUrl === DEMO_PHOTO_URL;
   const disabled = !ready || mode === null || task !== null;
   const summary = summarize(items);
   const later = items.length - summary.urgent_count - summary.soon_count;
@@ -167,7 +173,7 @@ export default function Home() {
       const detail = cause instanceof Error ? cause.message : "Please try again.";
       const retry = kind === "scan" ? "Could not analyze this photo." :
         kind === "plan" ? "Could not create a meal plan." : "Could not schedule reminders.";
-      setNotice({ kind: "error", text: retry + " " + detail, demoRetry: !isDemoMode() && kind !== "notify" ? kind : undefined });
+      setNotice({ kind: "error", text: retry + " " + detail, demoRetry: !isDemoMode() && kind !== "notify" });
     } finally {
       lock.current = false;
       setTask(null);
@@ -185,7 +191,9 @@ export default function Home() {
       if (file && (!file.type.startsWith("image/") || file.size > MAX_PHOTO_BYTES)) {
         throw new Error("Choose an image up to 15 MB.");
       }
-      const usingDemo = isDemoMode();
+      // The upload action always performs live recognition. The sample button is the only scan action that uses fixtures.
+      const usingDemo = !file;
+      applyMode(usingDemo);
       const source = file ? await resizeImage(file) :
         await urlToDataUrl(DEMO_PHOTO_URL).catch((error: unknown) => {
           if (!usingDemo) throw error;
@@ -199,7 +207,7 @@ export default function Home() {
       if (!validItems(detected)) throw new Error("The response did not contain a usable inventory.");
       setState((before) => ({
         ...before,
-        photoUrl: usingDemo && file ? DEMO_PHOTO_URL : source,
+        photoUrl: usingDemo ? DEMO_PHOTO_URL : source,
         items: detected,
         plan: null,
         analyzedAt: new Date().toISOString(),
@@ -207,6 +215,7 @@ export default function Home() {
       resetPlanControls();
       setUndoItem(null);
       setFocused(null);
+      setShelfReview(null);
       setSceneVersion((version) => version + 1);
       go("Fridge");
       if (!detected.length) setNotice({ kind: "info", text: "No food was detected. Try a brighter photo with the fridge open." });
@@ -217,11 +226,6 @@ export default function Home() {
     const file = event.currentTarget.files?.[0];
     event.currentTarget.value = "";
     if (file) scan(file);
-  }
-
-  function retryInDemo() {
-    applyMode(true);
-    scan();
   }
 
   function updateDays(item: Item, offset: number) {
@@ -273,7 +277,9 @@ export default function Home() {
   function makePlan() {
     if (!items.length) return;
     void run("plan", async () => {
-      const usingDemo = isDemoMode();
+      // Keep the food and plan on the same source, even if the Demo switch changed after scanning.
+      const usingDemo = sampleInventory;
+      applyMode(usingDemo);
       const next = await planMeals(items, preferences.trim()).catch((error: unknown) => {
         if (!usingDemo) throw error;
         return demoPlan;
@@ -300,6 +306,22 @@ export default function Home() {
           : "Reminders scheduled: " + result.scheduled + " — check your phone.",
       });
     });
+  }
+
+  const reviewShelf = useCallback((id: string, reveal = true) => {
+    const item = items.find((candidate) => candidate.id === id);
+    setShelfReview(item ? { itemId: item.id, zone: item.zone } : null);
+    if (item && reveal) reviewPanel.current?.scrollIntoView({ block: "nearest" });
+  }, [items]);
+
+  function confirmShelf() {
+    if (!shelfReview || disabled) return;
+    const item = items.find((candidate) => candidate.id === shelfReview.itemId);
+    if (!item) return;
+    const zone = shelfReview.zone;
+    setState((before) => ({ ...before, items: before.items.map((food) =>
+      food.id === item.id ? { ...food, zone } : food) }));
+    setNotice({ kind: "info", text: item.name + " saved to " + shelfLabel(zone) + ". Fridge and Plan show the updated shelf." });
   }
 
   function downloadCalendar() {
@@ -356,7 +378,7 @@ export default function Home() {
         role={notice.kind === "error" ? "alert" : "status"}>
         <span>{notice.text}</span>
         {notice.demoRetry && <button type="button" className="button secondary" disabled={disabled}
-          onClick={notice.demoRetry === "plan" ? () => { applyMode(true); makePlan(); } : retryInDemo}>Switch to Demo mode</button>}
+          onClick={() => scan()}>Use demo photo instead</button>}
       </div>}
       {undoItem && <div className="notice" role="status"><span>{undoItem.name} marked as eaten.</span>
         <button type="button" className="button text-button" disabled={disabled} onClick={undoEaten}>Undo</button>
@@ -367,7 +389,7 @@ export default function Home() {
 
       {tab === "Fridge" && <div className="fridge-grid">
         <section className="panel photo-panel" aria-labelledby="photo-heading">
-          <div className="section-top"><h2 id="photo-heading">Fridge photo</h2>{demo && <span className="sample-label">Sample data</span>}</div>
+          <div className="section-top"><h2 id="photo-heading">Fridge photo</h2>{sampleInventory && <span className="sample-label">Sample inventory</span>}</div>
           {photoUrl
             ? <InventoryPhoto key={photoUrl} source={photoUrl} items={items} selected={focused} onSelect={selectItem} />
             : <div className="photo-empty"><span className="large-fridge" aria-hidden="true">▤</span>
@@ -378,7 +400,7 @@ export default function Home() {
             </label>
             <button type="button" className="button secondary" disabled={disabled} onClick={() => scan()}>Use demo photo</button>
           </div>
-          {demo && <p className="muted small">Demo mode uses a saved photo and example inventory.</p>}
+          <p className="muted small">Snap fridge analyzes your photo. Use demo photo loads a sample inventory.</p>
         </section>
         <section className="panel inventory-panel" aria-labelledby="inventory-heading">
           <div className="section-top"><h2 id="inventory-heading">Inventory</h2><span className="muted">{items.length} items</span></div>
@@ -391,6 +413,7 @@ export default function Home() {
                 ref={(row) => { if (row) itemRows.current.set(item.id, row); else itemRows.current.delete(item.id); }}>
                 <div className="food-top"><div><h3>{item.name}</h3><p>{item.quantity}</p></div><StatusPill status={item.status} /></div>
                 <p className="evidence">{SOURCE_LABEL[item.date_source]}{item.evidence && " · " + item.evidence}</p>
+                <p className="evidence"><strong>Shelf:</strong> {shelfLabel(item.zone)}</p>
                 <div className="food-actions"><div className="stepper">
                   <button type="button" aria-label={"Decrease days left for " + item.name}
                     disabled={disabled || item.days_left === 0} onClick={() => updateDays(item, -1)}>−</button>
@@ -411,11 +434,35 @@ export default function Home() {
         : <section className="panel view-panel">
           <div className="scene-container">
             <SceneBoundary key={sceneVersion} fallback={<SceneFallback items={items} />}>
-              <FridgeScene items={items} photoUrl={photoUrl} />
+              <SpatialReviewContext.Provider value={reviewShelf}>
+                <FridgeScene items={items} photoUrl={photoUrl} />
+              </SpatialReviewContext.Provider>
             </SceneBoundary>
           </div>
+          {sampleInventory && <p className="muted small">Sample food labels are shown for this demo.</p>}
           <div className="legend"><span>Drag to look around</span>{statuses.map(({ key }) => <StatusPill key={key} status={key} />)}</div>
           <p className="footnote">Estimated freshness — always check before eating.</p>
+          <section className="mt-4 grid gap-2 border-t border-gray-200 pt-4" ref={reviewPanel} aria-labelledby="review-shelf-heading">
+            <h2 id="review-shelf-heading">Confirm shelf location</h2>
+            <p className="muted small">Select a label in the scene or pick a food below. Check its shelf and save the location to your inventory.</p>
+            <form className="flex flex-wrap items-end gap-3" onSubmit={(event) => { event.preventDefault(); confirmShelf(); }}>
+              <label className="grid gap-1 text-sm font-semibold">Food
+                <select className="button secondary" value={shelfReview?.itemId ?? ""} disabled={disabled}
+                  onChange={(event) => reviewShelf(event.target.value, false)}>
+                  <option value="">Choose food</option>
+                  {sorted.map((item) => <option value={item.id} key={item.id}>{item.name}</option>)}
+                </select>
+              </label>
+              <label className="grid gap-1 text-sm font-semibold">Shelf
+                <select className="button secondary" value={shelfReview?.zone ?? ""} disabled={disabled || !shelfReview}
+                  onChange={(event) => { const zone = ZONES.find((value) => value === event.target.value); if (zone) setShelfReview((before) => before ? { ...before, zone } : null); }}>
+                  <option value="">Choose shelf</option>
+                  {ZONES.map((zone) => <option value={zone} key={zone}>{shelfLabel(zone)}</option>)}
+                </select>
+              </label>
+              <button className="button primary" disabled={disabled || !shelfReview}>Save shelf location</button>
+            </form>
+          </section>
         </section>)}
 
       {tab === "Plan" && (!items.length
@@ -429,7 +476,7 @@ export default function Home() {
               placeholder="e.g. vegetarian, no nuts" /></label>
             <button className="button primary" disabled={disabled}>Plan my next 3 days</button>
           </form>
-          {demo && <p className="muted">Demo mode shows a saved example plan.</p>}
+          {sampleInventory && <p className="muted">This sample inventory uses a saved example plan.</p>}
           {task === "plan" && <div className="skeleton-list" aria-hidden="true"><i /><i /><i /></div>}
           {plan && <>
             <MealCards plan={plan} items={items} />
@@ -457,7 +504,7 @@ export default function Home() {
                   onClick={() => { setAttempted(false); setNotice({ kind: "info", text: "Check your phone before retrying. A previous attempt may have sent some reminders." }); }}>
                   Enable retry
                 </button>}
-                {demo && <p className="small muted">Phone reminders use the live notification service.</p>}
+                {sampleInventory && <p className="small muted">Phone reminders use the live notification service.</p>}
               </section>
             </div>
           </>}
