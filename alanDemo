@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fridge First — Alan Demo</title>
+<style>
+* { box-sizing: border-box }
+body { margin: 0; background: #f5f5eb; color: #203427; font: 16px/1.5 system-ui, sans-serif }
+main { width: min(960px, 100%); margin: auto; padding: 30px 18px }
+header { background: #214a39; color: #fff; border-radius: 20px; padding: 24px; margin-bottom: 18px }
+h1 { font-size: clamp(2.5rem, 7vw, 4rem); margin: 0; letter-spacing: -.04em }
+h2, h3, p { margin: 0 0 10px }
+.grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px }
+section, article { background: #fff; border: 1px solid #cbd9ca; border-radius: 14px; padding: 16px; margin-bottom: 14px }
+label { display: grid; gap: 4px }
+img { display: block; width: 100%; max-height: 230px; object-fit: contain; margin-top: 12px; background: #eff2ea; border-radius: 10px }
+[hidden] { display: none !important }
+form, .row { display: grid; gap: 10px; margin: 12px 0 }
+form, .row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; align-items: end }
+button, input, select { font: inherit; padding: 7px 9px; border-radius: 8px; border: 1px solid #78917e; max-width: 100% }
+button { background: #275840; color: white; cursor: pointer }
+.secondary { background: #fff; color: #214a39 }
+button:disabled { opacity: .65; cursor: default }
+ul { margin: 0; padding-left: 20px }
+small { color: #485d50 }
+@media(max-width: 640px) { .grid, form, .row { grid-template-columns: 1fr } }
+</style>
+</head>
+<body>
+<main>
+<header>
+  <small style="color:#e5eee2">Alan Demo · SDG 12.3</small>
+  <h1>Fridge First</h1>
+  <p>Compare two fridge snapshots, then decide what to cook and what to buy.</p>
+</header>
+<div class="grid">
+  <section><label>Yesterday’s photo<input type="file" id="yesterday" accept="image/*"></label><img id="yesterday-preview" alt="Yesterday’s fridge" hidden></section>
+  <section><label>Today’s photo<input type="file" id="today" accept="image/*"></label><img id="today-preview" alt="Today’s fridge" hidden></section>
+</div>
+<section>
+  <h2>Review today’s inventory</h2>
+  <p>Photos are previewed on this device. Add observations manually or load a labeled example.</p>
+  <button id="sample" type="button">Load sample comparison</button>
+  <p id="comparison" aria-live="polite"></p>
+  <div id="inventory"></div>
+  <form id="add-item">
+    <label>Food<input name="item" required maxlength="60" placeholder="e.g., Milk"></label>
+    <label>Stock<select name="stock"><option>Unknown</option><option>Enough</option><option>Low</option><option>Gone</option></select></label>
+    <button>Add item</button>
+  </form>
+  <button id="generate" type="button" disabled>Generate summary</button>
+</section>
+<section id="summary" hidden aria-live="polite">
+  <h2>Daily summary</h2>
+  <div class="grid">
+    <article><h3>Buy soon</h3><ul id="shopping"></ul></article>
+    <article><h3>Meal idea</h3><p id="meal"></p></article>
+  </div>
+  <small>Suggestions use the stock levels you confirm. The demo does not estimate expiration or spoilage.</small>
+</section>
+</main>
+<script>
+const byId = id => document.getElementById(id);
+const stockLevels = ['Unknown', 'Enough', 'Low', 'Gone'];
+let items = [];
+
+for (const day of ['yesterday', 'today']) {
+  let photoUrl;
+  byId(day).addEventListener('change', event => {
+    const preview = byId(day + '-preview');
+    if (photoUrl) URL.revokeObjectURL(photoUrl);
+    const photo = event.target.files[0];
+    preview.hidden = !photo;
+    if (photo) {
+      photoUrl = URL.createObjectURL(photo);
+      preview.src = photoUrl;
+    } else {
+      preview.removeAttribute('src');
+    }
+  });
+}
+
+function invalidateSummary() {
+  byId('summary').hidden = true;
+}
+
+function renderInventory() {
+  const inventory = byId('inventory');
+  inventory.replaceChildren();
+  byId('generate').disabled = items.length === 0;
+  for (const item of items) {
+    const row = document.createElement('div');
+    row.className = 'row';
+    const name = document.createElement('strong');
+    name.textContent = item.name;
+    const stockLabel = document.createElement('label');
+    stockLabel.textContent = 'Confirmed stock';
+    const select = document.createElement('select');
+    select.setAttribute('aria-label', 'Confirmed stock for ' + item.name);
+    for (const level of stockLevels) select.add(new Option(level));
+    select.value = item.stock;
+    select.addEventListener('change', () => {
+      item.stock = select.value;
+      invalidateSummary();
+    });
+    stockLabel.append(select);
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'secondary';
+    remove.textContent = 'Remove';
+    remove.setAttribute('aria-label', 'Remove ' + item.name);
+    remove.addEventListener('click', () => {
+      items = items.filter(candidate => candidate !== item);
+      renderInventory();
+    });
+    row.append(name, stockLabel, remove);
+    inventory.append(row);
+  }
+  invalidateSummary();
+}
+
+byId('sample').addEventListener('click', () => {
+  items = [
+    { name: 'Milk', stock: 'Unknown' },
+    { name: 'Eggs', stock: 'Enough' },
+    { name: 'Spinach', stock: 'Enough' }
+  ];
+  byId('comparison').textContent =
+    'Sample data, independent of uploaded photos. Yesterday: 6 eggs. Today: 4 visible. Milk is visible, but its fill level needs confirmation.';
+  renderInventory();
+});
+
+byId('add-item').addEventListener('submit', event => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const values = new FormData(form);
+  const name = values.get('item').trim();
+  if (!name) return;
+  const existing = items.find(item => item.name.toLowerCase() === name.toLowerCase());
+  if (existing) existing.stock = values.get('stock');
+  else items.push({ name, stock: values.get('stock') });
+  form.reset();
+  renderInventory();
+});
+
+byId('generate').addEventListener('click', () => {
+  const shopping = items.filter(item => ['Low', 'Gone'].includes(item.stock));
+  const lines = shopping.length
+    ? shopping.map(item => item.name + ' — ' + (item.stock === 'Low' ? 'running low' : 'out of stock'))
+    : ['Nothing marked low or out of stock.'];
+  byId('shopping').replaceChildren(...lines.map(line => {
+    const entry = document.createElement('li');
+    entry.textContent = line;
+    return entry;
+  }));
+
+  const available = items.filter(item => ['Enough', 'Low'].includes(item.stock));
+  const names = new Set(available.map(item => item.name.toLowerCase()));
+  byId('meal').textContent = names.has('eggs') && names.has('spinach')
+    ? 'Spinach omelet — you confirmed you have both eggs and spinach.'
+    : available.length
+      ? 'Confirmed on hand: ' + available.map(item => item.name).join(', ') + '.'
+      : 'Confirm at least one item you still have.';
+  byId('summary').hidden = false;
+});
+</script>
+</body>
+</html>
