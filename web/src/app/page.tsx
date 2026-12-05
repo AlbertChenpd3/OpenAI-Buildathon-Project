@@ -21,7 +21,7 @@ const FridgeScene = dynamic(() => import("@/components/three/FridgeScene"), {
 const TABS = ["Fridge", "3D", "Plan", "Impact"] as const;
 type Tab = typeof TABS[number];
 type Task = "scan" | "plan" | "notify";
-type Notice = { kind: "info" | "error"; text: string; demoRetry?: "scan" | "plan" };
+type Notice = { kind: "info" | "error"; text: string; demoRetry?: boolean };
 const TAB_ICON = { Fridge: "▤", "3D": "◇", Plan: "≡", Impact: "↗" };
 const PROGRESS: Record<Task, string[]> = {
   scan: ["Reading labels…", "Looking for visible food…", "Estimating what to use first…"],
@@ -114,6 +114,7 @@ export default function Home() {
   const itemRows = useRef(new Map<string, HTMLLIElement>());
 
   const demo = mode === true;
+  const sampleInventory = photoUrl === DEMO_PHOTO_URL;
   const disabled = !ready || mode === null || task !== null;
   const summary = summarize(items);
   const later = items.length - summary.urgent_count - summary.soon_count;
@@ -166,7 +167,7 @@ export default function Home() {
       const detail = cause instanceof Error ? cause.message : "Please try again.";
       const retry = kind === "scan" ? "Could not analyze this photo." :
         kind === "plan" ? "Could not create a meal plan." : "Could not schedule reminders.";
-      setNotice({ kind: "error", text: retry + " " + detail, demoRetry: !isDemoMode() && kind !== "notify" ? kind : undefined });
+      setNotice({ kind: "error", text: retry + " " + detail, demoRetry: !isDemoMode() && kind !== "notify" });
     } finally {
       lock.current = false;
       setTask(null);
@@ -184,7 +185,9 @@ export default function Home() {
       if (file && (!file.type.startsWith("image/") || file.size > MAX_PHOTO_BYTES)) {
         throw new Error("Choose an image up to 15 MB.");
       }
-      const usingDemo = isDemoMode();
+      // The upload action always performs live recognition. The sample button is the only scan action that uses fixtures.
+      const usingDemo = !file;
+      applyMode(usingDemo);
       const source = file ? await resizeImage(file) :
         await urlToDataUrl(DEMO_PHOTO_URL).catch((error: unknown) => {
           if (!usingDemo) throw error;
@@ -197,7 +200,7 @@ export default function Home() {
       if (!validItems(response.items)) throw new Error("The response did not contain a usable inventory.");
       setState((before) => ({
         ...before,
-        photoUrl: usingDemo && file ? DEMO_PHOTO_URL : source,
+        photoUrl: usingDemo ? DEMO_PHOTO_URL : source,
         items: response.items,
         plan: null,
         analyzedAt: new Date().toISOString(),
@@ -215,11 +218,6 @@ export default function Home() {
     const file = event.currentTarget.files?.[0];
     event.currentTarget.value = "";
     if (file) scan(file);
-  }
-
-  function retryInDemo() {
-    applyMode(true);
-    scan();
   }
 
   function updateDays(item: Item, offset: number) {
@@ -271,7 +269,9 @@ export default function Home() {
   function makePlan() {
     if (!items.length) return;
     void run("plan", async () => {
-      const usingDemo = isDemoMode();
+      // Keep the food and plan on the same source, even if the Demo switch changed after scanning.
+      const usingDemo = sampleInventory;
+      applyMode(usingDemo);
       const next = await planMeals(items, preferences.trim()).catch((error: unknown) => {
         if (!usingDemo) throw error;
         return demoPlan;
@@ -340,7 +340,7 @@ export default function Home() {
         role={notice.kind === "error" ? "alert" : "status"}>
         <span>{notice.text}</span>
         {notice.demoRetry && <button type="button" className="button secondary" disabled={disabled}
-          onClick={notice.demoRetry === "plan" ? () => { applyMode(true); makePlan(); } : retryInDemo}>Switch to Demo mode</button>}
+          onClick={() => scan()}>Use demo photo instead</button>}
       </div>}
       {undoItem && <div className="notice" role="status"><span>{undoItem.name} marked as eaten.</span>
         <button type="button" className="button text-button" disabled={disabled} onClick={undoEaten}>Undo</button>
@@ -351,7 +351,7 @@ export default function Home() {
 
       {tab === "Fridge" && <div className="fridge-grid">
         <section className="panel photo-panel" aria-labelledby="photo-heading">
-          <div className="section-top"><h2 id="photo-heading">Fridge photo</h2>{demo && <span className="sample-label">Sample data</span>}</div>
+          <div className="section-top"><h2 id="photo-heading">Fridge photo</h2>{sampleInventory && <span className="sample-label">Sample inventory</span>}</div>
           {photoUrl
             ? <InventoryPhoto key={photoUrl} source={photoUrl} items={items} selected={focused} onSelect={selectItem} />
             : <div className="photo-empty"><span className="large-fridge" aria-hidden="true">▤</span>
@@ -362,7 +362,7 @@ export default function Home() {
             </label>
             <button type="button" className="button secondary" disabled={disabled} onClick={() => scan()}>Use demo photo</button>
           </div>
-          {demo && <p className="muted small">Demo mode uses a saved photo and example inventory.</p>}
+          <p className="muted small">Snap fridge analyzes your photo. Use demo photo loads a sample inventory.</p>
         </section>
         <section className="panel inventory-panel" aria-labelledby="inventory-heading">
           <div className="section-top"><h2 id="inventory-heading">Inventory</h2><span className="muted">{items.length} items</span></div>
@@ -413,7 +413,7 @@ export default function Home() {
               placeholder="e.g. vegetarian, no nuts" /></label>
             <button className="button primary" disabled={disabled}>Plan my next 3 days</button>
           </form>
-          {demo && <p className="muted">Demo mode shows a saved example plan.</p>}
+          {sampleInventory && <p className="muted">This sample inventory uses a saved example plan.</p>}
           {task === "plan" && <div className="skeleton-list" aria-hidden="true"><i /><i /><i /></div>}
           {plan && <>
             <MealCards plan={plan} items={items} />
@@ -435,7 +435,7 @@ export default function Home() {
                   onClick={() => { setAttempted(false); setNotice({ kind: "info", text: "Check your phone before retrying. A previous attempt may have sent some reminders." }); }}>
                   Enable retry
                 </button>}
-                {demo && <p className="small muted">Phone reminders use the live notification service.</p>}
+                {sampleInventory && <p className="small muted">Phone reminders use the live notification service.</p>}
               </section>
             </div>
           </>}
