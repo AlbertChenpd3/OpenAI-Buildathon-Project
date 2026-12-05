@@ -197,11 +197,12 @@ export default function Home() {
         if (!usingDemo) throw error;
         return demoInventory;
       });
-      if (!validItems(response.items)) throw new Error("The response did not contain a usable inventory.");
+      const detected: unknown = response.items;
+      if (!validItems(detected)) throw new Error("The response did not contain a usable inventory.");
       setState((before) => ({
         ...before,
         photoUrl: usingDemo ? DEMO_PHOTO_URL : source,
-        items: response.items,
+        items: detected,
         plan: null,
         analyzedAt: new Date().toISOString(),
       }));
@@ -210,7 +211,7 @@ export default function Home() {
       setFocused(null);
       setSceneVersion((version) => version + 1);
       go("Fridge");
-      if (!response.items.length) setNotice({ kind: "info", text: "No food was detected. Try a brighter photo with the fridge open." });
+      if (!detected.length) setNotice({ kind: "info", text: "No food was detected. Try a brighter photo with the fridge open." });
     });
   }
 
