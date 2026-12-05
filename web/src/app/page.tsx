@@ -1,148 +1,471 @@
 "use client";
-// Owner: Frontend. STUB: a plain integration harness proving every part connects.
-// The frontend owner rebuilds this into the real UI (see prompts/01_FRONTEND.md),
-// keeping all server calls going through "@/lib/api" and rendering <FridgeScene items photoUrl />.
-import dynamic from "next/dynamic";
-import { useEffect, useState } from "react";
-import type { Item, PlanResponse } from "@/lib/types";
-import { STATUS_COLORS } from "@/lib/rules";
-import {
-  analyzeFridge,
-  buildReminders,
-  DEMO_PHOTO_URL,
-  isDemoMode,
-  planMeals,
-  resizeImage,
-  scheduleReminders,
-  setDemoMode,
-  urlToDataUrl,
-} from "@/lib/api";
 
-const FridgeScene = dynamic(() => import("@/components/three/FridgeScene"), { ssr: false });
+import dynamic from "next/dynamic";
+import { useEffect, useRef, useState, type ChangeEvent } from "react";
+import demoInventory from "../../public/demo/analyze.json";
+import demoPlan from "../../public/demo/plan.json";
+import {
+  analyzeFridge, buildReminders, DEMO_PHOTO_URL, isDemoMode,
+  planMeals, resizeImage, scheduleReminders, setDemoMode, urlToDataUrl,
+} from "@/lib/api";
+import { STATUS_COLORS, summarize, withDerived } from "@/lib/rules";
+import { useFridgeStore, validItems, validPlan } from "@/lib/store";
+import type { Item, PlanResponse, Status } from "@/lib/types";
+import { EmptyState, SceneBoundary, SceneFallback, StatusDot, StatusPill, STATUS_LABEL } from "@/components/ui/FridgeUI";
+
+const FridgeScene = dynamic(() => import("@/components/three/FridgeScene"), {
+  ssr: false,
+  loading: () => <p role="status" className="scene-loading">Opening fridge view…</p>,
+});
+
+const TABS = ["Fridge", "3D", "Plan", "Impact"] as const;
+type Tab = typeof TABS[number];
+type Task = "scan" | "plan" | "notify";
+type Notice = { kind: "info" | "error"; text: string; demoRetry?: "scan" | "plan" };
+const TAB_ICON = { Fridge: "▤", "3D": "◇", Plan: "≡", Impact: "↗" };
+const PROGRESS: Record<Task, string[]> = {
+  scan: ["Reading labels…", "Looking for visible food…", "Estimating what to use first…"],
+  plan: ["Reviewing your inventory…", "Finding meals for the next three days…", "Putting the shopping list together…"],
+  notify: ["Scheduling reminders…"],
+};
+const SOURCE_LABEL = {
+  printed_date: "▣ Printed date",
+  typical_shelf_life: "◷ Typical shelf life",
+  visual_freshness: "◉ Visual estimate",
+};
+const number = new Intl.NumberFormat("en", { maximumFractionDigits: 2 });
+const dateFormat = new Intl.DateTimeFormat("en", { month: "short", day: "numeric" });
+const MAX_PHOTO_BYTES = 15 * 1024 * 1024;
+
+function setMode(on: boolean) {
+  const url = new URL(window.location.href);
+  url.searchParams.set("demo", on ? "1" : "0");
+  window.history.replaceState(window.history.state, "", url);
+  setDemoMode(on);
+}
+
+function DayCount({ item }: { item: Item }) {
+  return <span className="day-count">{item.days_left === 0 ? "Today!" :
+    item.days_left === 1 ? "1 day left" : item.days_left + " days left"}</span>;
+}
+
+function InventoryPhoto({ source, items, selected, onSelect }: {
+  source: string;
+  items: Item[];
+  selected: string | null;
+  onSelect: (id: string) => void;
+}) {
+  const [failed, setFailed] = useState(false);
+  if (failed) return <div className="photo-unavailable">Photo unavailable. You can still review the inventory.</div>;
+  return <div className="photo-frame">
+    {/* User uploads are data URLs. Preserve their intrinsic aspect ratio for label coordinates. */}
+    {/* eslint-disable-next-line @next/next/no-img-element */}
+    <img src={source} alt="Fridge shelf photo" width={1000} height={720} onError={() => setFailed(true)} />
+    <div className="photo-points" aria-label="Detected food locations">
+      {items.map((item) => <button key={item.id} type="button" className="photo-point"
+        aria-label={"Find " + item.name} aria-pressed={selected === item.id}
+        style={{ left: item.center.x * 100 + "%", top: item.center.y * 100 + "%" }}
+        onClick={() => onSelect(item.id)}>
+        <span style={{ backgroundColor: STATUS_COLORS[item.status] }} />
+      </button>)}
+    </div>
+  </div>;
+}
+
+function MealCards({ plan, items }: { plan: PlanResponse; items: Item[] }) {
+  const lookup = new Map(items.map((item) => [item.id, item]));
+  return <div className="meal-grid">{plan.days.map((day) => {
+    const uses = day.uses_item_ids.flatMap((id) => {
+      const item = lookup.get(id);
+      return item ? [item] : [];
+    });
+    return <article className="panel meal-card" key={day.day_index}>
+      <div className="meal-top"><span>{day.label}</span><span>{day.minutes} min</span></div>
+      <h3>{day.dish}</h3>
+      {uses.length > 0 && <ul className="ingredient-list" aria-label="Uses from your fridge">
+        {uses.map((item) => <li key={item.id}><StatusDot status={item.status} />{item.name}</li>)}
+      </ul>}
+      {day.missing_ingredients.length > 0 && <p><strong>Need:</strong> {day.missing_ingredients.join(", ")}</p>}
+      <p className="meal-why">{day.why}</p>
+      <details><summary>Cooking steps</summary><ol>{day.steps.map((step, index) => <li key={index}>{step}</li>)}</ol></details>
+      <span className="saved-pill">{number.format(day.co2e_rescued_kg)} kg CO₂e potentially rescued</span>
+    </article>;
+  })}</div>;
+}
 
 export default function Home() {
-  const [demo, setDemo] = useState(false);
-  const [photo, setPhoto] = useState<string | null>(null);
-  const [items, setItems] = useState<Item[]>([]);
-  const [plan, setPlan] = useState<PlanResponse | null>(null);
-  const [busy, setBusy] = useState<string | null>(null);
-  const [msg, setMsg] = useState<string>("");
+  const { state, setState, ready, storageWarning } = useFridgeStore();
+  const { items, photoUrl, plan, rescued, analyzedAt } = state;
+  const [tab, setTab] = useState<Tab>("Fridge");
+  const [mode, setModeState] = useState<boolean | null>(null);
+  const [task, setTask] = useState<Task | null>(null);
+  const [phase, setPhase] = useState(0);
+  const [notice, setNotice] = useState<Notice | null>(null);
+  const [preferences, setPreferences] = useState("");
+  const [checked, setChecked] = useState<Set<number>>(() => new Set());
+  const [sent, setSent] = useState(false);
+  const [attempted, setAttempted] = useState(false);
+  const [focused, setFocused] = useState<string | null>(null);
+  const [undoItem, setUndoItem] = useState<Item | null>(null);
+  const [sceneVersion, setSceneVersion] = useState(0);
+  const lock = useRef(false);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const switched = useRef(false);
+  const itemRows = useRef(new Map<string, HTMLLIElement>());
 
-  // Read browser-only state after mount (the page is prerendered, so no window access during render).
+  const demo = mode === true;
+  const disabled = !ready || mode === null || task !== null;
+  const summary = summarize(items);
+  const later = items.length - summary.urgent_count - summary.soon_count;
+  const statuses: { key: Status; count: number }[] = [
+    { key: "urgent", count: summary.urgent_count },
+    { key: "soon", count: summary.soon_count },
+    { key: "ok", count: later },
+  ];
+  const sorted = [...items].sort((a, b) => a.days_left - b.days_left || a.name.localeCompare(b.name));
+  const scanDate = analyzedAt ? dateFormat.format(new Date(analyzedAt)) : null;
+
   useEffect(() => {
-    const on = isDemoMode();
-    queueMicrotask(() => setDemo(on));
+    const sync = () => setModeState(isDemoMode());
+    queueMicrotask(sync);
+    window.addEventListener("popstate", sync);
+    return () => window.removeEventListener("popstate", sync);
   }, []);
 
-  async function run<T>(label: string, fn: () => Promise<T>) {
-    setBusy(label);
-    setMsg("");
+  useEffect(() => {
+    if (!task || PROGRESS[task].length < 2) return;
+    const interval = window.setInterval(() => setPhase((now) => (now + 1) % PROGRESS[task].length), 1500);
+    return () => window.clearInterval(interval);
+  }, [task]);
+
+  useEffect(() => {
+    if (switched.current) heading.current?.focus({ preventScroll: true });
+  }, [tab]);
+
+  function go(next: Tab) {
+    if (next === tab) return;
+    switched.current = true;
+    setTab(next);
+  }
+
+  function applyMode(on: boolean) {
+    setMode(on);
+    setModeState(on);
+    setNotice(null);
+  }
+
+  async function run(kind: Task, work: () => Promise<void>) {
+    if (lock.current || !ready) return;
+    lock.current = true;
+    setTask(kind);
+    setPhase(0);
+    setNotice(null);
     try {
-      return await fn();
-    } catch (e) {
-      setMsg(e instanceof Error ? e.message : String(e));
+      await work();
+    } catch (cause) {
+      const detail = cause instanceof Error ? cause.message : "Please try again.";
+      const retry = kind === "scan" ? "Could not analyze this photo." :
+        kind === "plan" ? "Could not create a meal plan." : "Could not schedule reminders.";
+      setNotice({ kind: "error", text: retry + " " + detail, demoRetry: !isDemoMode() && kind !== "notify" ? kind : undefined });
     } finally {
-      setBusy(null);
+      lock.current = false;
+      setTask(null);
     }
   }
 
-  async function analyze(dataUrl: string) {
-    setPhoto(dataUrl);
-    const res = await run("Analyzing…", () => analyzeFridge(dataUrl));
-    if (res) {
-      setItems([...res.items].sort((a, b) => a.days_left - b.days_left));
-      setPlan(null);
-    }
+  function resetPlanControls() {
+    setChecked(new Set());
+    setSent(false);
+    setAttempted(false);
   }
 
-  return (
-    <main className="mx-auto flex w-full max-w-xl flex-col gap-4 p-4">
-      <header className="flex items-center justify-between">
-        <h1 className="text-2xl font-bold">FridgeTwin (skeleton)</h1>
-        <label className="flex items-center gap-2 text-sm">
-          <input
-            type="checkbox"
-            checked={demo}
-            onChange={(e) => {
-              setDemoMode(e.target.checked);
-              setDemo(isDemoMode());
-            }}
-          />
-          Demo
+  function scan(file?: File) {
+    void run("scan", async () => {
+      if (file && (!file.type.startsWith("image/") || file.size > MAX_PHOTO_BYTES)) {
+        throw new Error("Choose an image up to 15 MB.");
+      }
+      const usingDemo = isDemoMode();
+      const source = file ? await resizeImage(file) :
+        await urlToDataUrl(DEMO_PHOTO_URL).catch((error: unknown) => {
+          if (!usingDemo) throw error;
+          return DEMO_PHOTO_URL;
+        });
+      const response = await analyzeFridge(source).catch((error: unknown) => {
+        if (!usingDemo) throw error;
+        return demoInventory;
+      });
+      if (!validItems(response.items)) throw new Error("The response did not contain a usable inventory.");
+      setState((before) => ({
+        ...before,
+        photoUrl: usingDemo && file ? DEMO_PHOTO_URL : source,
+        items: response.items,
+        plan: null,
+        analyzedAt: new Date().toISOString(),
+      }));
+      resetPlanControls();
+      setUndoItem(null);
+      setFocused(null);
+      setSceneVersion((version) => version + 1);
+      go("Fridge");
+      if (!response.items.length) setNotice({ kind: "info", text: "No food was detected. Try a brighter photo with the fridge open." });
+    });
+  }
+
+  function onPhoto(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.currentTarget.files?.[0];
+    event.currentTarget.value = "";
+    if (file) scan(file);
+  }
+
+  function retryInDemo() {
+    applyMode(true);
+    scan();
+  }
+
+  function updateDays(item: Item, offset: number) {
+    if (disabled || lock.current) return;
+    setState((before) => ({
+      ...before,
+      items: before.items.map((candidate) => candidate.id === item.id
+        ? withDerived({ ...candidate, days_left: Math.max(0, candidate.days_left + offset) })
+        : candidate),
+      plan: null,
+    }));
+    resetPlanControls();
+  }
+
+  function eat(item: Item) {
+    if (disabled || lock.current) return;
+    setState((before) => {
+      if (!before.items.some((candidate) => candidate.id === item.id)) return before;
+      return {
+        ...before,
+        items: before.items.filter((candidate) => candidate.id !== item.id),
+        plan: null,
+        rescued: { kg: before.rescued.kg + item.est_weight_g / 1000, co2e_kg: before.rescued.co2e_kg + item.co2e_kg },
+      };
+    });
+    resetPlanControls();
+    setUndoItem(item);
+    setNotice(null);
+  }
+
+  function undoEaten() {
+    if (!undoItem || disabled || lock.current) return;
+    setState((before) => {
+      if (before.items.some((item) => item.id === undoItem.id)) return before;
+      return {
+        ...before,
+        items: [...before.items, undoItem],
+        plan: null,
+        rescued: {
+          kg: Math.max(0, before.rescued.kg - undoItem.est_weight_g / 1000),
+          co2e_kg: Math.max(0, before.rescued.co2e_kg - undoItem.co2e_kg),
+        },
+      };
+    });
+    resetPlanControls();
+    setUndoItem(null);
+  }
+
+  function makePlan() {
+    if (!items.length) return;
+    void run("plan", async () => {
+      const usingDemo = isDemoMode();
+      const next = await planMeals(items, preferences.trim()).catch((error: unknown) => {
+        if (!usingDemo) throw error;
+        return demoPlan;
+      });
+      if (!validPlan(next)) throw new Error("The response did not contain usable dinner cards.");
+      setState((before) => ({ ...before, plan: next }));
+      resetPlanControls();
+    });
+  }
+
+  function sendReminders() {
+    if (!plan || sent || attempted) return;
+    void run("notify", async () => {
+      setAttempted(true);
+      const result = await scheduleReminders(buildReminders(plan, items));
+      if (!Number.isFinite(result.scheduled) || !Number.isFinite(result.failed)) {
+        throw new Error("The response could not confirm delivery.");
+      }
+      setSent(result.scheduled > 0);
+      setNotice({
+        kind: result.failed ? "error" : "info",
+        text: result.failed
+          ? result.scheduled + " scheduled · " + result.failed + " failed."
+          : "Reminders scheduled: " + result.scheduled + " — check your phone.",
+      });
+    });
+  }
+
+  function selectItem(id: string) {
+    setFocused(id);
+    const row = itemRows.current.get(id);
+    row?.focus({ preventScroll: true });
+    row?.scrollIntoView({ block: "nearest" });
+  }
+
+  return <div className="app-shell">
+    <a className="skip-link" href="#main-content">Skip to content</a>
+    <header className="app-header">
+      <div className="header-inner">
+        <div className="brand"><span className="brand-icon" aria-hidden="true"><i /><i /></span>
+          <div><strong>FridgeTwin</strong><span>Eat what expires first</span></div>
+        </div>
+        <nav className="tabs" aria-label="Main navigation">
+          {TABS.map((name) => <button key={name} type="button" aria-current={name === tab ? "page" : undefined}
+            onClick={() => go(name)}><span aria-hidden="true">{TAB_ICON[name]}</span>{name}</button>)}
+        </nav>
+        <label className="demo-toggle"><span>Demo</span>
+          <input type="checkbox" checked={demo} disabled={disabled} onChange={(event) => applyMode(event.target.checked)} />
+          <span className="switch-track" aria-hidden="true" />
         </label>
-      </header>
+      </div>
+    </header>
+    <main className="main-content" id="main-content">
+      <div className="page-head">
+        <div><h1 ref={heading} tabIndex={-1}>{tab === "Fridge" ? "Your fridge" : tab === "3D" ? "Fridge twin" : tab === "Plan" ? "Dinner plan" : "Your impact"}</h1>
+          {tab === "Fridge" && <p>See what you have and what to use first.</p>}
+          {tab === "3D" && <p>Find food on the shelf where it was spotted.</p>}
+          {tab === "Plan" && <p>Three dinners built around the food already in your fridge.</p>}
+          {tab === "Impact" && <p>Track what you used and what could go to waste.</p>}
+        </div>
+        {scanDate && tab === "Fridge" && <span className="scan-date">Last scanned {scanDate}</span>}
+      </div>
 
-      <section className="flex gap-2">
-        <label className="cursor-pointer rounded-lg bg-black px-4 py-2 text-white">
-          Snap fridge
-          <input
-            type="file"
-            accept="image/*"
-            capture="environment"
-            className="hidden"
-            onChange={async (e) => {
-              const f = e.target.files?.[0];
-              if (f) await analyze(await resizeImage(f));
-            }}
-          />
-        </label>
-        <button className="rounded-lg border px-4 py-2" onClick={async () => analyze(await urlToDataUrl(DEMO_PHOTO_URL))}>
-          Use demo photo
-        </button>
-      </section>
+      {storageWarning && <p className="notice" role="status">{storageWarning}</p>}
+      {notice && <div className={"notice " + (notice.kind === "error" ? "notice-error" : "")}
+        role={notice.kind === "error" ? "alert" : "status"}>
+        <span>{notice.text}</span>
+        {notice.demoRetry && <button type="button" className="button secondary" disabled={disabled}
+          onClick={notice.demoRetry === "plan" ? () => { applyMode(true); makePlan(); } : retryInDemo}>Switch to Demo mode</button>}
+      </div>}
+      {undoItem && <div className="notice" role="status"><span>{undoItem.name} marked as eaten.</span>
+        <button type="button" className="button text-button" disabled={disabled} onClick={undoEaten}>Undo</button>
+      </div>}
+      <div aria-live="polite" className={task ? "progress" : "sr-only"}>
+        {task && <><span className="spinner" aria-hidden="true" />{PROGRESS[task][phase] ?? PROGRESS[task][0]}</>}
+      </div>
 
-      {busy && <p className="text-sm text-slate-500">{busy}</p>}
-      {msg && <p className="text-sm text-red-600">{msg}</p>}
-
-      {items.length > 0 && (
-        <>
-          <ul className="flex flex-col gap-1">
-            {items.map((it) => (
-              <li key={it.id} className="flex items-center justify-between rounded border px-3 py-2 text-sm">
-                <span>
-                  {it.name} <span className="text-slate-400">({it.zone})</span>
-                </span>
-                <span className="rounded-full px-2 text-white" style={{ background: STATUS_COLORS[it.status] }}>
-                  {it.days_left}d
-                </span>
-              </li>
-            ))}
-          </ul>
-
-          <div className="h-96">
-            <FridgeScene items={items} photoUrl={photo} />
+      {tab === "Fridge" && <div className="fridge-grid">
+        <section className="panel photo-panel" aria-labelledby="photo-heading">
+          <div className="section-top"><h2 id="photo-heading">Fridge photo</h2>{demo && <span className="sample-label">Sample data</span>}</div>
+          {photoUrl
+            ? <InventoryPhoto key={photoUrl} source={photoUrl} items={items} selected={focused} onSelect={selectItem} />
+            : <div className="photo-empty"><span className="large-fridge" aria-hidden="true">▤</span>
+              <p>{ready ? "Add a photo to see what’s on your shelves." : "Loading your inventory…"}</p></div>}
+          <div className="actions">
+            <label className={"button primary upload" + (disabled ? " unavailable" : "")}>
+              Snap fridge<input type="file" accept="image/*" capture="environment" disabled={disabled} onChange={onPhoto} />
+            </label>
+            <button type="button" className="button secondary" disabled={disabled} onClick={() => scan()}>Use demo photo</button>
           </div>
-
-          <button
-            className="rounded-lg bg-emerald-600 px-4 py-2 text-white"
-            onClick={async () => {
-              const p = await run("Planning…", () => planMeals(items));
-              if (p) setPlan(p);
-            }}
-          >
-            Plan my next 3 days
-          </button>
-        </>
-      )}
-
-      {plan && (
-        <section className="flex flex-col gap-2">
-          {plan.days.map((d) => (
-            <div key={d.day_index} className="rounded border p-3 text-sm">
-              <b>{d.label}:</b> {d.dish} · {d.co2e_rescued_kg} kg CO₂e rescued
-            </div>
-          ))}
-          <button
-            className="rounded-lg bg-indigo-600 px-4 py-2 text-white"
-            onClick={async () => {
-              const r = await run("Scheduling…", () => scheduleReminders(buildReminders(plan, items)));
-              if (r) setMsg(`Reminders scheduled: ${r.scheduled} (failed: ${r.failed})`);
-            }}
-          >
-            Schedule reminders
-          </button>
+          {demo && <p className="muted small">Demo mode uses a saved photo and example inventory.</p>}
         </section>
-      )}
+        <section className="panel inventory-panel" aria-labelledby="inventory-heading">
+          <div className="section-top"><h2 id="inventory-heading">Inventory</h2><span className="muted">{items.length} items</span></div>
+          <div className="status-overview">{statuses.map(({ key, count }) =>
+            <span key={key}><StatusDot status={key} />{count} {STATUS_LABEL[key].toLowerCase()}</span>)}</div>
+          {task === "scan" ? <div className="skeleton-list" aria-hidden="true"><i /><i /><i /></div>
+            : !items.length ? <p className="inventory-empty">{photoUrl ? "No items to review." : "Scan a photo to start your inventory."}</p>
+            : <ul className="inventory-list">{sorted.map((item) =>
+              <li key={item.id} tabIndex={-1} className={focused === item.id ? "food-row highlighted" : "food-row"}
+                ref={(row) => { if (row) itemRows.current.set(item.id, row); else itemRows.current.delete(item.id); }}>
+                <div className="food-top"><div><h3>{item.name}</h3><p>{item.quantity}</p></div><StatusPill status={item.status} /></div>
+                <p className="evidence">{SOURCE_LABEL[item.date_source]}{item.evidence && " · " + item.evidence}</p>
+                <div className="food-actions"><div className="stepper">
+                  <button type="button" aria-label={"Decrease days left for " + item.name}
+                    disabled={disabled || item.days_left === 0} onClick={() => updateDays(item, -1)}>−</button>
+                  <DayCount item={item} />
+                  <button type="button" aria-label={"Increase days left for " + item.name}
+                    disabled={disabled || item.days_left >= 365} onClick={() => updateDays(item, 1)}>+</button>
+                </div>
+                <button type="button" className="button eaten" disabled={disabled} onClick={() => eat(item)}>Eaten ✓</button></div>
+              </li>)}</ul>}
+          <p className="footnote">Estimated freshness — always check before eating.</p>
+        </section>
+      </div>}
+
+      {tab === "3D" && (!items.length
+        ? <EmptyState title="No food to place yet" action={<button className="button primary" onClick={() => go("Fridge")}>Go to Fridge</button>}>
+          Scan a fridge photo to see where the food sits.
+        </EmptyState>
+        : <section className="panel view-panel">
+          <div className="scene-container">
+            <SceneBoundary key={sceneVersion} fallback={<SceneFallback items={items} />}>
+              <FridgeScene items={items} photoUrl={photoUrl} />
+            </SceneBoundary>
+          </div>
+          <div className="legend"><span>Drag to look around</span>{statuses.map(({ key }) => <StatusPill key={key} status={key} />)}</div>
+          <p className="footnote">Estimated freshness — always check before eating.</p>
+        </section>)}
+
+      {tab === "Plan" && (!items.length
+        ? <EmptyState title="Start with your fridge" action={<button className="button primary" onClick={() => go("Fridge")}>Go to Fridge</button>}>
+          Add a photo and review your inventory to create a dinner plan.
+        </EmptyState>
+        : <>
+          <form className="panel plan-form" onSubmit={(event) => { event.preventDefault(); makePlan(); }}>
+            <label htmlFor="preferences">Food preferences<input id="preferences" value={preferences}
+              maxLength={240} disabled={disabled} onChange={(event) => setPreferences(event.target.value)}
+              placeholder="e.g. vegetarian, no nuts" /></label>
+            <button className="button primary" disabled={disabled}>Plan my next 3 days</button>
+          </form>
+          {demo && <p className="muted">Demo mode shows a saved example plan.</p>}
+          {task === "plan" && <div className="skeleton-list" aria-hidden="true"><i /><i /><i /></div>}
+          {plan && <>
+            <MealCards plan={plan} items={items} />
+            <div className="plan-bottom">
+              <section className="panel shopping"><h2>Shopping list</h2>
+                {plan.shopping_list.length ? plan.shopping_list.map((food, index) =>
+                  <label key={index}><input type="checkbox" checked={checked.has(index)} onChange={(event) => {
+                    const on = event.target.checked;
+                    setChecked((before) => { const next = new Set(before); if (on) next.add(index); else next.delete(index); return next; });
+                  }} />{food}</label>) : <p>No additional ingredients listed.</p>}
+              </section>
+              <section className="panel plan-total"><h2>Make the most of this plan</h2>
+                <p><strong>{number.format(plan.total_co2e_rescued_kg)} kg CO₂e</strong> potentially rescued</p>
+                <p>{plan.tip}</p>
+                <button className="button primary" disabled={disabled || sent || attempted} type="button" onClick={sendReminders}>
+                  {sent ? "Reminders scheduled" : "Schedule reminders"}
+                </button>
+                {attempted && !sent && <button className="button text-button" type="button" disabled={disabled}
+                  onClick={() => { setAttempted(false); setNotice({ kind: "info", text: "Check your phone before retrying. A previous attempt may have sent some reminders." }); }}>
+                  Enable retry
+                </button>}
+                {demo && <p className="small muted">Phone reminders use the live notification service.</p>}
+              </section>
+            </div>
+          </>}
+        </>)}
+
+      {tab === "Impact" && <>
+        <div className="metric-grid">
+          {[
+            [summary.item_count, "Items tracked", ""],
+            [summary.kg_at_risk, "Food at risk", "kg"],
+            [summary.co2e_at_risk_kg, "Estimated CO₂e at risk", "kg"],
+            [rescued.kg, "Food rescued so far", "kg"],
+          ].map(([amount, label, unit]) => <article className="panel metric" key={label}>
+            <h2>{label}</h2><p>{number.format(Number(amount))}{unit && <span> {unit}</span>}</p>
+          </article>)}
+        </div>
+        <section className="panel impact-distribution"><h2>What needs attention</h2>
+          {items.length > 0 && <div className="distribution" aria-hidden="true">
+            {statuses.map(({ key, count }) => <span key={key} style={{ flexGrow: count, backgroundColor: STATUS_COLORS[key] }} />)}
+          </div>}
+          <div className="status-overview">{statuses.map(({ key, count }) =>
+            <span key={key}><StatusDot status={key} />{count} {STATUS_LABEL[key].toLowerCase()}</span>)}</div>
+          <p className="footnote">Estimated freshness — always check before eating.</p>
+        </section>
+        <aside className="sdg-note">
+          <h2>SDG 12.3</h2>
+          <p>Halve per-capita food waste at retail and consumer level by 2030.</p>
+          <p className="small">The average person wastes about 79 kg of food at home each year (UNEP Food Waste Index 2024).</p>
+        </aside>
+      </>}
     </main>
-  );
+  </div>;
 }
