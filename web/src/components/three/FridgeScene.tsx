@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import type * as Three from "three";
+import { SpatialReviewContext } from "@/components/ui/SpatialReview";
 import { DEMO_PHOTO_URL, loadZones } from "@/lib/api";
 import { STATUS_COLORS } from "@/lib/rules";
 import { ZONES, type FridgeSceneProps, type Item, type Zone, type ZonesConfig } from "@/lib/types";
@@ -28,6 +29,8 @@ async function decodePhoto(url: string): Promise<HTMLImageElement> {
 }
 
 export default function FridgeScene({ items, photoUrl }: FridgeSceneProps) {
+  const reviewItem = useContext(SpatialReviewContext);
+  const reviewItemRef = useRef(reviewItem);
   const viewportRef = useRef<HTMLDivElement>(null);
   const latestItems = useRef(items);
   const latestPhoto = useRef(photoUrl);
@@ -40,6 +43,10 @@ export default function FridgeScene({ items, photoUrl }: FridgeSceneProps) {
   const [view, setView] = useState<"scan" | "photo" | null>(null);
   const [showingPhoto, setShowingPhoto] = useState(false);
   const [webglUnavailable, setWebglUnavailable] = useState(false);
+
+  useEffect(() => {
+    reviewItemRef.current = reviewItem;
+  }, [reviewItem]);
 
   useEffect(() => {
     latestItems.current = items;
@@ -119,13 +126,21 @@ export default function FridgeScene({ items, photoUrl }: FridgeSceneProps) {
           if (!parent) continue;
 
           const element = document.createElement("div");
-          const pill = document.createElement("span");
+          const pill = document.createElement(reviewItemRef.current ? "button" : "span");
+          if (pill instanceof HTMLButtonElement) {
+            pill.type = "button";
+            pill.style.pointerEvents = "auto";
+            pill.setAttribute("aria-label", "Review shelf for " + item.name);
+            pill.title = item.name;
+            pill.addEventListener("click", () => reviewItemRef.current?.(item.id));
+          }
           pill.className =
-            "block whitespace-nowrap rounded-full px-2 text-xs font-semibold leading-[18px] text-white shadow-md";
+            "block max-w-36 truncate rounded-full px-2 py-0.5 text-xs font-semibold leading-[18px] text-white shadow-md";
           if (item.status === "urgent") {
             pill.classList.add("fridgetwin-urgent-pill");
           }
-          pill.style.backgroundColor = STATUS_COLORS[item.status];
+          pill.style.backgroundColor = "#14261f";
+          pill.style.borderLeft = "4px solid " + STATUS_COLORS[item.status];
           pill.textContent = `${item.name} · ${item.days_left}d`;
           element.append(pill);
 
