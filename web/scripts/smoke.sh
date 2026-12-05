@@ -17,7 +17,7 @@ json.dump({"image": "data:image/jpeg;base64," + img, "today": datetime.date.toda
 EOF
 
 echo "== /api/analyze ($PHOTO)"
-time curl -sS -X POST "$BASE/api/analyze" -H 'content-type: application/json' \
+time curl --fail-with-body -sS -X POST "$BASE/api/analyze" -H 'content-type: application/json' \
   -d @/tmp/fridgetwin-analyze-req.json -o /tmp/fridgetwin-analyze.json
 python3 -c "
 import json; a = json.load(open('/tmp/fridgetwin-analyze.json'))
@@ -31,7 +31,7 @@ python3 -c "
 import json; a = json.load(open('/tmp/fridgetwin-analyze.json'))
 json.dump({'items': a['items'], 'days': 3, 'servings': 2, 'preferences': '', 'today': a['analyzed_at'][:10]}, open('/tmp/fridgetwin-plan-req.json', 'w'))
 "
-time curl -sS -X POST "$BASE/api/plan" -H 'content-type: application/json' \
+time curl --fail-with-body -sS -X POST "$BASE/api/plan" -H 'content-type: application/json' \
   -d @/tmp/fridgetwin-plan-req.json -o /tmp/fridgetwin-plan.json
 python3 -c "
 import json; p = json.load(open('/tmp/fridgetwin-plan.json'))
@@ -42,6 +42,6 @@ print('shopping:', p['shopping_list'], ' total co2e:', p['total_co2e_rescued_kg'
 
 echo "== /api/notify (sends one push NOW and one in 2 minutes)"
 IN2=$(( $(date +%s) + 120 ))
-curl -sS -X POST "$BASE/api/notify" -H 'content-type: application/json' \
+curl --fail-with-body -sS -X POST "$BASE/api/notify" -H 'content-type: application/json' \
   -d "{\"reminders\":[{\"title\":\"FridgeTwin smoke test\",\"message\":\"Push now\",\"at_unix\":0},{\"title\":\"FridgeTwin scheduled test\",\"message\":\"This one was scheduled 2 minutes ago\",\"at_unix\":$IN2}]}"
 echo

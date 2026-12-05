@@ -2,7 +2,7 @@
 import { NextResponse } from "next/server";
 import type { Item, PlanDay, PlanRequest, PlanResponse } from "@/lib/types";
 import { round2 } from "@/lib/rules";
-import { structured, PLAN_MODEL, errorMessage } from "@/lib/server/openai";
+import { structured, PLAN_MODEL, openAIErrorMessage } from "@/lib/server/openai";
 import { PLAN_SCHEMA } from "@/lib/server/schemas";
 import { PLAN_PROMPT } from "@/lib/server/prompts";
 
@@ -12,7 +12,7 @@ type RawDay = Omit<PlanDay, "co2e_rescued_kg">;
 
 export async function POST(req: Request) {
   try {
-    const { items = [], days = 3, servings = 2, preferences = "", today } = (await req.json()) as Partial<PlanRequest>;
+    const { items = [], days = 3, servings = 2, preferences = "", today } = (await req.json().catch(() => null) ?? {}) as Partial<PlanRequest>;
     if (!Array.isArray(items) || items.length === 0) {
       return NextResponse.json({ error: "Body must include a non-empty `items` array" }, { status: 400 });
     }
@@ -51,7 +51,8 @@ export async function POST(req: Request) {
     };
     return NextResponse.json(body);
   } catch (e) {
-    console.error("[api/plan]", e);
-    return NextResponse.json({ error: errorMessage(e) }, { status: 500 });
+    const error = openAIErrorMessage(e, "Meal planning failed");
+    console.error("[api/plan]", error);
+    return NextResponse.json({ error }, { status: 500 });
   }
 }

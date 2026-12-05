@@ -1,13 +1,19 @@
 // Owner: Backend. POST /api/notify: schedule phone pushes via ntfy.sh (CONTRACTS.md §5).
 import { NextResponse } from "next/server";
 import type { NotifyRequest, NotifyResponse } from "@/lib/types";
-import { errorMessage } from "@/lib/server/openai";
 
 export async function POST(req: Request) {
   try {
     const topic = process.env.NTFY_TOPIC;
     if (!topic) return NextResponse.json({ error: "NTFY_TOPIC is not set in web/.env.local" }, { status: 500 });
-    const { reminders = [] } = (await req.json()) as Partial<NotifyRequest>;
+    const payload = (await req.json().catch(() => null)) as Partial<NotifyRequest> | null;
+    const reminders = payload?.reminders;
+    if (!Array.isArray(reminders) || !reminders.every((reminder) =>
+      reminder && typeof reminder.title === "string" && typeof reminder.message === "string" &&
+      Number.isSafeInteger(reminder.at_unix) && reminder.at_unix >= 0
+    )) {
+      return NextResponse.json({ error: "Body must include a valid reminders array" }, { status: 400 });
+    }
 
     const results = await Promise.allSettled(
       reminders.map(async (r) => {
@@ -25,16 +31,19 @@ export async function POST(req: Request) {
             ...(process.env.APP_URL ? { click: process.env.APP_URL } : {}),
           }),
         });
-        if (!res.ok) throw new Error(`ntfy HTTP ${res.status}: ${await res.text()}`);
+        if (!res.ok) throw new Error(`ntfy HTTP ${res.status}`);
       })
     );
 
     const failed = results.filter((r) => r.status === "rejected");
-    failed.forEach((f) => console.error("[api/notify]", (f as PromiseRejectedResult).reason));
+    if (failed.length) console.error(`[api/notify] ${failed.length} reminder publishes failed`);
     const body: NotifyResponse = { scheduled: results.length - failed.length, failed: failed.length };
-    return NextResponse.json(body, { status: failed.length && !body.scheduled ? 502 : 200 });
-  } catch (e) {
-    console.error("[api/notify]", e);
-    return NextResponse.json({ error: errorMessage(e) }, { status: 500 });
+    if (body.failed && !body.scheduled) {
+      return NextResponse.json({ error: "Could not publish reminders" }, { status: 502 });
+    }
+    return NextResponse.json(body);
+  } catch {
+    console.error("[api/notify] Could not process reminders");
+    return NextResponse.json({ error: "Could not process reminders" }, { status: 500 });
   }
 }

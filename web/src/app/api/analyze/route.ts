@@ -2,7 +2,7 @@
 import { NextResponse } from "next/server";
 import type { AnalyzeRequest, AnalyzeResponse, Item } from "@/lib/types";
 import { statusOf, co2eOf, summarize } from "@/lib/rules";
-import { structured, VISION_MODEL, errorMessage } from "@/lib/server/openai";
+import { structured, VISION_MODEL, openAIErrorMessage } from "@/lib/server/openai";
 import { ANALYZE_SCHEMA } from "@/lib/server/schemas";
 import { ANALYZE_PROMPT } from "@/lib/server/prompts";
 
@@ -19,8 +19,8 @@ const slug = (s: string) =>
 
 export async function POST(req: Request) {
   try {
-    const { image, today } = (await req.json()) as Partial<AnalyzeRequest>;
-    if (!image || !image.startsWith("data:image/")) {
+    const { image, today } = (await req.json().catch(() => null) ?? {}) as Partial<AnalyzeRequest>;
+    if (typeof image !== "string" || !image.startsWith("data:image/")) {
       return NextResponse.json({ error: "Body must include `image` as a data:image/... URL" }, { status: 400 });
     }
     const day = today || new Date().toISOString().slice(0, 10);
@@ -54,11 +54,12 @@ export async function POST(req: Request) {
       analyzed_at: new Date().toISOString(),
       items,
       summary: summarize(items),
-      notes: out.notes,
+      notes: out.notes.trim() || (items.length === 0 ? "No identifiable food items were found in the photo." : ""),
     };
     return NextResponse.json(body);
   } catch (e) {
-    console.error("[api/analyze]", e);
-    return NextResponse.json({ error: errorMessage(e) }, { status: 500 });
+    const error = openAIErrorMessage(e, "Fridge analysis failed");
+    console.error("[api/analyze]", error);
+    return NextResponse.json({ error }, { status: 500 });
   }
 }
