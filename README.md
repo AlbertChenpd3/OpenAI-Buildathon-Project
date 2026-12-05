@@ -1,25 +1,25 @@
-# Fridge First | Alan Demo
+# FridgeTwin (OpenAI Buildathon, 12/5/2026)
 
-Upload one fridge photo per day. OpenAI vision identifies visible food and copies readable date labels. Review the detections, then generate a short report with the Codex SDK. Reports include restock priorities, meal ideas, and items to verify.
+**Snap your fridge → see a 3D twin with expiry tags → get a 3-day "eat-this-first" dinner plan → your phone reminds you.**
 
-## Run locally
+Built for UN **SDG 12.3** (halve per-capita food waste at the retail and consumer level by 2030). Households waste about 79 kg of food per person per year (UNEP Food Waste Index 2024).
 
-From this directory, using Node.js 22 or newer:
+## Start here (everyone)
 
-```sh
-npm install --no-save --no-package-lock @openai/codex-sdk
-node server.mjs
+```bash
+git pull
+cd web && npm install && cp .env.example .env.local   # Backend fills in the key + ntfy topic
+npm run dev                                            # → http://localhost:3000/?demo=1 → "Use demo photo"
 ```
 
-Set `OPENAI_API_KEY` in the server environment before starting. The key needs access to the OpenAI Responses API and Codex. Keep the key out of GitHub and the browser. Optional environment variables are `VISION_MODEL` (default `gpt-4.1-mini`) and `PORT` (default `8780`).
+Then open your AI tool **at the repo root** and paste your role prompt:
 
-Open http://127.0.0.1:8780 in a browser. GitHub Pages and opening the HTML directly cannot run the Node.js API server.
+| Role | Prompt |
+|---|---|
+| Frontend | [prompts/01_FRONTEND.md](prompts/01_FRONTEND.md) |
+| Backend | [prompts/02_BACKEND.md](prompts/02_BACKEND.md) |
+| 3D / Modeling | [prompts/03_3D.md](prompts/03_3D.md) |
 
-## Demo flow
+[AGENTS.md](AGENTS.md) is the **master prompt** (shared rules; auto-loaded by Codex/Cursor, and by Claude Code via [CLAUDE.md](CLAUDE.md)). [PLAN.md](PLAN.md) has the timeline and demo script; [CONTRACTS.md](CONTRACTS.md) has the data contracts.
 
-1. Choose the snapshot date and upload one JPG, PNG, or WebP photo up to 5 MB.
-2. Click **Identify food**, then review and correct what the model detected.
-3. Click **Generate Codex report**. Download the Markdown report or reopen it from report history.
-4. On the next day, upload another photo. Codex receives up to 14 earlier dated inventories from this browser. Creating a new report for an existing date replaces that date's report.
-
-Photos go to the vision API. Only detected or edited inventory is sent to Codex. The app saves dated inventories and reports in this browser without storing photos. The demo server listens on loopback, and uploading a photo is a manual daily action. Hidden quantities are unknown unless corrected. A printed label is not an estimate of food safety.
+**Stack:** Next.js 16 (App Router, TypeScript, Tailwind 4) in `web/` · OpenAI Responses API (vision + Structured Outputs) · Spark (Three.js Gaussian-splat renderer) + a Scaniverse scan · ntfy.sh phone reminders · localStorage, no database.

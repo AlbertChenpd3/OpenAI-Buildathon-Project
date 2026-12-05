@@ -1,0 +1,79 @@
+{
+  "days": [
+    {
+      "day_index": 1,
+      "label": "Tonight",
+      "dish": "Garlic chicken & spinach fried rice",
+      "uses_item_ids": [
+        "chicken-breast-2",
+        "baby-spinach-1",
+        "cooked-rice-3",
+        "eggs-9"
+      ],
+      "missing_ingredients": [
+        "garlic"
+      ],
+      "minutes": 25,
+      "steps": [
+        "Dice the chicken and season with salt and pepper",
+        "Sear the chicken in oil until cooked through, then set aside",
+        "Scramble 2 eggs in the same pan",
+        "Add the rice and soy sauce and stir-fry 3 minutes",
+        "Fold in the spinach and chicken until the spinach wilts"
+      ],
+      "why": "Uses the chicken and spinach that expire tomorrow, plus the leftover rice",
+      "co2e_rescued_kg": 5.63
+    },
+    {
+      "day_index": 2,
+      "label": "Tomorrow",
+      "dish": "Brunch-for-dinner: milk pancakes with strawberries",
+      "uses_item_ids": [
+        "whole-milk-5",
+        "eggs-9",
+        "strawberries-4"
+      ],
+      "missing_ingredients": [
+        "baking powder"
+      ],
+      "minutes": 20,
+      "steps": [
+        "Whisk flour, sugar and baking powder",
+        "Whisk in the milk and 2 eggs until smooth",
+        "Cook small pancakes in an oiled pan, 2 minutes per side",
+        "Slice the strawberries and serve on top"
+      ],
+      "why": "Uses the milk and strawberries before they turn",
+      "co2e_rescued_kg": 2.2
+    },
+    {
+      "day_index": 3,
+      "label": "Monday",
+      "dish": "Crispy tofu & bell pepper stir-fry",
+      "uses_item_ids": [
+        "firm-tofu-8",
+        "bell-peppers-7"
+      ],
+      "missing_ingredients": [
+        "green onion"
+      ],
+      "minutes": 20,
+      "steps": [
+        "Press and cube the tofu, toss in flour",
+        "Pan-fry the tofu until golden, set aside",
+        "Stir-fry the sliced peppers for 3 minutes",
+        "Return the tofu, add soy sauce and a splash of vinegar",
+        "Top with sliced green onion"
+      ],
+      "why": "Uses the tofu before its date and keeps the peppers crisp",
+      "co2e_rescued_kg": 0
+    }
+  ],
+  "shopping_list": [
+    "garlic",
+    "baking powder",
+    "green onion"
+  ],
+  "tip": "Greek yogurt keeps longer if you always scoop with a clean spoon.",
+  "total_co2e_rescued_kg": 7.83
+}

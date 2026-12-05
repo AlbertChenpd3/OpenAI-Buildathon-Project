@@ -1,0 +1,84 @@
+{
+  "photo_url": "/demo/fridge.jpg",
+  "splat_url": "/fridge.spz",
+  "splat_transform": {
+    "position": [
+      0,
+      0,
+      0
+    ],
+    "quaternion": [
+      1,
+      0,
+      0,
+      0
+    ],
+    "scale": 1
+  },
+  "camera": {
+    "position": [
+      0,
+      0,
+      2.2
+    ],
+    "target": [
+      0,
+      0,
+      0
+    ],
+    "max_azimuth_deg": 25,
+    "max_polar_offset_deg": 15
+  },
+  "zones": {
+    "freezer": [
+      0.0,
+      0.95,
+      0
+    ],
+    "top_left": [
+      -0.25,
+      0.55,
+      0
+    ],
+    "top_right": [
+      0.25,
+      0.55,
+      0
+    ],
+    "middle_left": [
+      -0.25,
+      0.2,
+      0
+    ],
+    "middle_right": [
+      0.25,
+      0.2,
+      0
+    ],
+    "bottom_left": [
+      -0.25,
+      -0.15,
+      0
+    ],
+    "bottom_right": [
+      0.25,
+      -0.15,
+      0
+    ],
+    "crisper": [
+      0.0,
+      -0.5,
+      0
+    ],
+    "door_upper": [
+      0.6,
+      0.4,
+      0.3
+    ],
+    "door_lower": [
+      0.6,
+      -0.2,
+      0.3
+    ]
+  }
+}

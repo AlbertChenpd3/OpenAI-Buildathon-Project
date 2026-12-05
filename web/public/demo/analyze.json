@@ -1,0 +1,176 @@
+{
+  "snapshot_id": "snap_demo",
+  "analyzed_at": "2026-12-05T14:10:00-05:00",
+  "items": [
+    {
+      "id": "baby-spinach-1",
+      "name": "Baby spinach",
+      "category": "leafy_greens",
+      "quantity": "1 open bag",
+      "est_weight_g": 150,
+      "zone": "crisper",
+      "center": {
+        "x": 0.38,
+        "y": 0.84
+      },
+      "days_left": 1,
+      "date_source": "visual_freshness",
+      "evidence": "Leaves wilting at edges, bag opened",
+      "confidence": "medium",
+      "status": "urgent",
+      "co2e_kg": 0.08
+    },
+    {
+      "id": "chicken-breast-2",
+      "name": "Raw chicken breast",
+      "category": "poultry",
+      "quantity": "1 pack",
+      "est_weight_g": 500,
+      "zone": "bottom_left",
+      "center": {
+        "x": 0.3,
+        "y": 0.66
+      },
+      "days_left": 1,
+      "date_source": "printed_date",
+      "evidence": "Use-by label shows tomorrow",
+      "confidence": "high",
+      "status": "urgent",
+      "co2e_kg": 4.95
+    },
+    {
+      "id": "cooked-rice-3",
+      "name": "Cooked rice (leftovers)",
+      "category": "cooked_leftovers",
+      "quantity": "1 container",
+      "est_weight_g": 300,
+      "zone": "top_left",
+      "center": {
+        "x": 0.27,
+        "y": 0.22
+      },
+      "days_left": 2,
+      "date_source": "typical_shelf_life",
+      "evidence": "Clear tub of cooked rice",
+      "confidence": "medium",
+      "status": "soon",
+      "co2e_kg": 0.6
+    },
+    {
+      "id": "strawberries-4",
+      "name": "Strawberries",
+      "category": "berries",
+      "quantity": "1 punnet",
+      "est_weight_g": 400,
+      "zone": "middle_right",
+      "center": {
+        "x": 0.66,
+        "y": 0.45
+      },
+      "days_left": 2,
+      "date_source": "visual_freshness",
+      "evidence": "A few soft berries visible",
+      "confidence": "medium",
+      "status": "soon",
+      "co2e_kg": 0.6
+    },
+    {
+      "id": "whole-milk-5",
+      "name": "Whole milk",
+      "category": "milk",
+      "quantity": "half carton",
+      "est_weight_g": 500,
+      "zone": "door_lower",
+      "center": {
+        "x": 0.88,
+        "y": 0.72
+      },
+      "days_left": 3,
+      "date_source": "printed_date",
+      "evidence": "Opened carton, date legible",
+      "confidence": "high",
+      "status": "soon",
+      "co2e_kg": 1.6
+    },
+    {
+      "id": "greek-yogurt-6",
+      "name": "Greek yogurt",
+      "category": "yogurt",
+      "quantity": "1 tub",
+      "est_weight_g": 500,
+      "zone": "top_right",
+      "center": {
+        "x": 0.68,
+        "y": 0.2
+      },
+      "days_left": 6,
+      "date_source": "printed_date",
+      "evidence": "Sealed tub, date on lid",
+      "confidence": "high",
+      "status": "ok",
+      "co2e_kg": 1.6
+    },
+    {
+      "id": "bell-peppers-7",
+      "name": "Bell peppers",
+      "category": "vegetables",
+      "quantity": "2",
+      "est_weight_g": 300,
+      "zone": "crisper",
+      "center": {
+        "x": 0.6,
+        "y": 0.86
+      },
+      "days_left": 5,
+      "date_source": "typical_shelf_life",
+      "evidence": "Firm, glossy skin",
+      "confidence": "medium",
+      "status": "ok",
+      "co2e_kg": 0.15
+    },
+    {
+      "id": "firm-tofu-8",
+      "name": "Firm tofu",
+      "category": "tofu",
+      "quantity": "1 block",
+      "est_weight_g": 400,
+      "zone": "bottom_right",
+      "center": {
+        "x": 0.64,
+        "y": 0.64
+      },
+      "days_left": 4,
+      "date_source": "printed_date",
+      "evidence": "Sealed pack, date visible",
+      "confidence": "high",
+      "status": "ok",
+      "co2e_kg": 1.28
+    },
+    {
+      "id": "eggs-9",
+      "name": "Eggs",
+      "category": "eggs",
+      "quantity": "8 in carton",
+      "est_weight_g": 480,
+      "zone": "middle_left",
+      "center": {
+        "x": 0.3,
+        "y": 0.44
+      },
+      "days_left": 18,
+      "date_source": "typical_shelf_life",
+      "evidence": "Carton with eggs inside",
+      "confidence": "medium",
+      "status": "ok",
+      "co2e_kg": 2.26
+    }
+  ],
+  "summary": {
+    "item_count": 9,
+    "urgent_count": 2,
+    "soon_count": 3,
+    "kg_at_risk": 1.85,
+    "co2e_at_risk_kg": 7.83
+  },
+  "notes": "Good lighting; the door-shelf labels are partly blurred."
+}
