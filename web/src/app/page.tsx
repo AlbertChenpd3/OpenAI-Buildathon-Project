@@ -1,7 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useEffect, useRef, useState, type ChangeEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type ChangeEvent } from "react";
 import demoInventory from "../../public/demo/analyze.json";
 import demoPlan from "../../public/demo/plan.json";
 import {
@@ -10,7 +10,8 @@ import {
 } from "@/lib/api";
 import { STATUS_COLORS, summarize, withDerived } from "@/lib/rules";
 import { useFridgeStore, validItems, validPlan } from "@/lib/store";
-import type { Item, PlanResponse, Status } from "@/lib/types";
+import { ZONES, type Item, type PlanResponse, type Status, type Zone } from "@/lib/types";
+import { shelfLabel, SpatialReviewContext } from "@/components/ui/SpatialReview";
 import { EmptyState, SceneBoundary, SceneFallback, StatusDot, StatusPill, STATUS_LABEL } from "@/components/ui/FridgeUI";
 
 const FridgeScene = dynamic(() => import("@/components/three/FridgeScene"), {
@@ -83,7 +84,9 @@ function MealCards({ plan, items }: { plan: PlanResponse; items: Item[] }) {
       <div className="meal-top"><span>{day.label}</span><span>{day.minutes} min</span></div>
       <h3>{day.dish}</h3>
       {uses.length > 0 && <ul className="ingredient-list" aria-label="Uses from your fridge">
-        {uses.map((item) => <li key={item.id}><StatusDot status={item.status} />{item.name}</li>)}
+        {uses.map((item) => <li key={item.id}><StatusDot status={item.status} />
+          <span>{item.name}<small className="muted"> · {shelfLabel(item.zone)}</small></span>
+        </li>)}
       </ul>}
       {day.missing_ingredients.length > 0 && <p><strong>Need:</strong> {day.missing_ingredients.join(", ")}</p>}
       <p className="meal-why">{day.why}</p>
@@ -108,6 +111,8 @@ export default function Home() {
   const [focused, setFocused] = useState<string | null>(null);
   const [undoItem, setUndoItem] = useState<Item | null>(null);
   const [sceneVersion, setSceneVersion] = useState(0);
+  const [shelfReview, setShelfReview] = useState<{ itemId: string; zone: Zone } | null>(null);
+  const reviewPanel = useRef<HTMLElement>(null);
   const lock = useRef(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const switched = useRef(false);
@@ -209,6 +214,7 @@ export default function Home() {
       resetPlanControls();
       setUndoItem(null);
       setFocused(null);
+      setShelfReview(null);
       setSceneVersion((version) => version + 1);
       go("Fridge");
       if (!detected.length) setNotice({ kind: "info", text: "No food was detected. Try a brighter photo with the fridge open." });
@@ -301,6 +307,22 @@ export default function Home() {
     });
   }
 
+  const reviewShelf = useCallback((id: string, reveal = true) => {
+    const item = items.find((candidate) => candidate.id === id);
+    setShelfReview(item ? { itemId: item.id, zone: item.zone } : null);
+    if (item && reveal) reviewPanel.current?.scrollIntoView({ block: "nearest" });
+  }, [items]);
+
+  function confirmShelf() {
+    if (!shelfReview || disabled) return;
+    const item = items.find((candidate) => candidate.id === shelfReview.itemId);
+    if (!item) return;
+    const zone = shelfReview.zone;
+    setState((before) => ({ ...before, items: before.items.map((food) =>
+      food.id === item.id ? { ...food, zone } : food) }));
+    setNotice({ kind: "info", text: item.name + " saved to " + shelfLabel(zone) + ". Fridge and Plan show the updated shelf." });
+  }
+
   function selectItem(id: string) {
     setFocused(id);
     const row = itemRows.current.get(id);
@@ -376,6 +398,7 @@ export default function Home() {
                 ref={(row) => { if (row) itemRows.current.set(item.id, row); else itemRows.current.delete(item.id); }}>
                 <div className="food-top"><div><h3>{item.name}</h3><p>{item.quantity}</p></div><StatusPill status={item.status} /></div>
                 <p className="evidence">{SOURCE_LABEL[item.date_source]}{item.evidence && " · " + item.evidence}</p>
+                <p className="evidence"><strong>Shelf:</strong> {shelfLabel(item.zone)}</p>
                 <div className="food-actions"><div className="stepper">
                   <button type="button" aria-label={"Decrease days left for " + item.name}
                     disabled={disabled || item.days_left === 0} onClick={() => updateDays(item, -1)}>−</button>
@@ -396,11 +419,35 @@ export default function Home() {
         : <section className="panel view-panel">
           <div className="scene-container">
             <SceneBoundary key={sceneVersion} fallback={<SceneFallback items={items} />}>
-              <FridgeScene items={items} photoUrl={photoUrl} />
+              <SpatialReviewContext.Provider value={reviewShelf}>
+                <FridgeScene items={items} photoUrl={photoUrl} />
+              </SpatialReviewContext.Provider>
             </SceneBoundary>
           </div>
+          {sampleInventory && <p className="muted small">Sample food labels are shown for this demo.</p>}
           <div className="legend"><span>Drag to look around</span>{statuses.map(({ key }) => <StatusPill key={key} status={key} />)}</div>
           <p className="footnote">Estimated freshness — always check before eating.</p>
+          <section className="mt-4 grid gap-2 border-t border-gray-200 pt-4" ref={reviewPanel} aria-labelledby="review-shelf-heading">
+            <h2 id="review-shelf-heading">Confirm shelf location</h2>
+            <p className="muted small">Select a label in the scene or pick a food below. Check its shelf and save the location to your inventory.</p>
+            <form className="flex flex-wrap items-end gap-3" onSubmit={(event) => { event.preventDefault(); confirmShelf(); }}>
+              <label className="grid gap-1 text-sm font-semibold">Food
+                <select className="button secondary" value={shelfReview?.itemId ?? ""} disabled={disabled}
+                  onChange={(event) => reviewShelf(event.target.value, false)}>
+                  <option value="">Choose food</option>
+                  {sorted.map((item) => <option value={item.id} key={item.id}>{item.name}</option>)}
+                </select>
+              </label>
+              <label className="grid gap-1 text-sm font-semibold">Shelf
+                <select className="button secondary" value={shelfReview?.zone ?? ""} disabled={disabled || !shelfReview}
+                  onChange={(event) => { const zone = ZONES.find((value) => value === event.target.value); if (zone) setShelfReview((before) => before ? { ...before, zone } : null); }}>
+                  <option value="">Choose shelf</option>
+                  {ZONES.map((zone) => <option value={zone} key={zone}>{shelfLabel(zone)}</option>)}
+                </select>
+              </label>
+              <button className="button primary" disabled={disabled || !shelfReview}>Save shelf location</button>
+            </form>
+          </section>
         </section>)}
 
       {tab === "Plan" && (!items.length
