@@ -5,6 +5,7 @@ import type * as Three from "three";
 import { SpatialReviewContext } from "@/components/ui/SpatialReview";
 import { DEMO_PHOTO_URL, loadZones } from "@/lib/api";
 import { STATUS_COLORS } from "@/lib/rules";
+import { hasUnknownManualDate } from "@/lib/store";
 import { ZONES, type FridgeSceneProps, type Item, type Zone, type ZonesConfig } from "@/lib/types";
 
 const PHOTO_HEIGHT = 2;
@@ -141,10 +142,11 @@ export default function FridgeScene({ items, photoUrl }: FridgeSceneProps) {
           }
           pill.style.backgroundColor = "#14261f";
           pill.style.borderLeft = "4px solid " + STATUS_COLORS[item.status];
-          pill.textContent = `${item.name} · ${item.days_left}d`;
+          pill.textContent = item.name + (hasUnknownManualDate(item) ? " · date unknown" : " · " + item.days_left + "d");
           element.append(pill);
 
           const label = new CSS2DObject(element);
+          if (photoPlane && item.id.startsWith("manual-")) continue;
           if (photoPlane) {
             label.position.set(
               (item.center.x - 0.5) * photoPlane.width,

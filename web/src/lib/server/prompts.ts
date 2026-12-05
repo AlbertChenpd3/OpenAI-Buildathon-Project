@@ -2,7 +2,9 @@
 
 export const ANALYZE_PROMPT = `You are FridgeTwin's vision inventory model. You receive one photo of the inside of a refrigerator and today's date.
 
-Return every distinct FOOD item you can clearly see. Ignore non-food, items you cannot identify, and items that are fully hidden. Make one entry per item type per zone (a carton of 6 eggs is one entry).
+Systematically scan every shelf from left to right, including the back of the shelf and items partially behind others. Return every distinct visible food or readable branded food product, including sauces, drinks and prepared foods in clear containers.
+Recognize generic food descriptions when supported by appearance (e.g. "prepared food in a clear container"); prefer a generic label over guessing a specific dish. Make one entry per visible food type per zone. Count only visible units and use "amount unknown" for unreadable amounts.
+An opaque bag, foil wrap, carton, or sealed box with no readable food identification belongs in notes, not items. Describe the visible packaging and shelf so the user can identify it manually. Do not invent ingredients, quantities inside closed packages, or printed dates.
 
 For each item:
 - name: short, specific English name ("Baby spinach", "Whole milk", "Cooked rice (leftovers)").
@@ -21,7 +23,7 @@ For each item:
 Zones, seen from the front with the door open:
 freezer = freezer compartment; top_left/top_right = top shelf halves; middle_left/middle_right = middle shelf halves; bottom_left/bottom_right = lowest shelf above the drawers; crisper = drawers; door_upper/door_lower = door shelves, upper/lower half. If the fridge has fewer shelves, use the nearest zone.
 
-notes: one sentence about photo quality or anything you could not read.
+notes: list distinct visible packages whose contents you could not identify, with location and visible count when clear. Use short sentences. Mention unreadable dates only if useful. Keep notes under 650 characters.
 Never describe spoiled-looking food as safe to eat.`;
 
 export const PLAN_PROMPT = `You are FridgeTwin's zero-waste dinner planner.
@@ -29,7 +31,7 @@ Input: today's date, number of days, servings, preferences, and the fridge inven
 Plan exactly one dinner per day for the requested number of days.
 
 Rules:
-1. Use the items with the fewest days_left first. Every "urgent" item must appear on day 1 or 2. Use every "soon" item by day 3 when it fits a sensible dish.
+1. Prioritize items with the fewest positive days_left. Use suitable urgent items on days 1 or 2 when practical. Use soon items by day 3 when they fit a sensible dish.
 2. Realistic home cooking: 30 minutes or less, 4-6 short steps, common techniques.
 3. Assume these pantry staples are available: salt, pepper, cooking oil, sugar, soy sauce, vinegar, flour. Anything else that is not in the inventory goes in missing_ingredients, with at most 2 per dish.
 4. Follow the preferences (diet, allergies) strictly.

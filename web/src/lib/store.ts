@@ -9,6 +9,7 @@ const EMPTY: FridgeState = {
   plan: null,
   rescued: { kg: 0, co2e_kg: 0 },
   analyzedAt: null,
+  scanNotes: "",
 };
 
 export interface FridgeState {
@@ -17,6 +18,7 @@ export interface FridgeState {
   plan: PlanResponse | null;
   rescued: { kg: number; co2e_kg: number };
   analyzedAt: string | null;
+  scanNotes: string;
 }
 
 function record(value: unknown): value is Record<string, unknown> {
@@ -67,6 +69,12 @@ export function validPlan(value: unknown): value is PlanResponse {
   });
 }
 
+export const MANUAL_UNKNOWN_DATE = "No use-first estimate";
+
+export function hasUnknownManualDate(item: Item): boolean {
+  return item.id.startsWith("manual-") && item.evidence === MANUAL_UNKNOWN_DATE;
+}
+
 function readState(): FridgeState {
   const raw: unknown = JSON.parse(window.localStorage.getItem(KEY) ?? "null");
   if (!record(raw) || !validItems(raw.items)) return EMPTY;
@@ -82,6 +90,7 @@ function readState(): FridgeState {
     rescued: record(raw.rescued) && nonnegative(raw.rescued.kg) && nonnegative(raw.rescued.co2e_kg)
       ? { kg: raw.rescued.kg, co2e_kg: raw.rescued.co2e_kg } : EMPTY.rescued,
     analyzedAt,
+    scanNotes: typeof raw.scanNotes === "string" ? raw.scanNotes.slice(0, 1600) : "",
   };
 }
 

@@ -1,7 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useCallback, useEffect, useRef, useState, type ChangeEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import demoInventory from "../../public/demo/analyze.json";
 import demoPlan from "../../public/demo/plan.json";
 import {
@@ -10,7 +10,7 @@ import {
 } from "@/lib/api";
 import { mealCalendar } from "@/components/ui/calendar";
 import { STATUS_COLORS, summarize, withDerived } from "@/lib/rules";
-import { useFridgeStore, validItems, validPlan } from "@/lib/store";
+import { hasUnknownManualDate, MANUAL_UNKNOWN_DATE, useFridgeStore, validItems, validPlan } from "@/lib/store";
 import { ZONES, type Item, type PlanResponse, type Status, type Zone } from "@/lib/types";
 import { shelfLabel, SpatialReviewContext } from "@/components/ui/SpatialReview";
 import { EmptyState, SceneBoundary, SceneFallback, StatusDot, StatusPill, STATUS_LABEL } from "@/components/ui/FridgeUI";
@@ -47,7 +47,7 @@ function setMode(on: boolean) {
 }
 
 function DayCount({ item }: { item: Item }) {
-  return <span className="day-count">{item.days_left === 0 ? "Today!" :
+  return <span className="day-count">{hasUnknownManualDate(item) ? "Date unknown" : item.days_left === 0 ? "Today!" :
     item.days_left === 1 ? "1 day left" : item.days_left + " days left"}</span>;
 }
 
@@ -64,7 +64,7 @@ function InventoryPhoto({ source, items, selected, onSelect }: {
     {/* eslint-disable-next-line @next/next/no-img-element */}
     <img src={source} alt="Fridge shelf photo" width={1000} height={720} onError={() => setFailed(true)} />
     <div className="photo-points" aria-label="Detected food locations">
-      {items.map((item) => <button key={item.id} type="button" className="photo-point"
+      {items.filter((item) => !item.id.startsWith("manual-")).map((item) => <button key={item.id} type="button" className="photo-point"
         aria-label={"Find " + item.name} aria-pressed={selected === item.id}
         style={{ left: item.center.x * 100 + "%", top: item.center.y * 100 + "%" }}
         onClick={() => onSelect(item.id)}>
@@ -99,7 +99,7 @@ function MealCards({ plan, items }: { plan: PlanResponse; items: Item[] }) {
 
 export default function Home() {
   const { state, setState, ready, storageWarning } = useFridgeStore();
-  const { items, photoUrl, plan, rescued, analyzedAt } = state;
+  const { items, photoUrl, plan, rescued, analyzedAt, scanNotes } = state;
   const [tab, setTab] = useState<Tab>("Fridge");
   const [mode, setModeState] = useState<boolean | null>(null);
   const [task, setTask] = useState<Task | null>(null);
@@ -122,8 +122,9 @@ export default function Home() {
   const demo = mode === true;
   const sampleInventory = photoUrl === DEMO_PHOTO_URL;
   const disabled = !ready || mode === null || task !== null;
-  const summary = summarize(items);
-  const later = items.length - summary.urgent_count - summary.soon_count;
+  const estimatedItems = items.filter((item) => !hasUnknownManualDate(item));
+  const summary = summarize(estimatedItems);
+  const later = estimatedItems.length - summary.urgent_count - summary.soon_count;
   const statuses: { key: Status; count: number }[] = [
     { key: "urgent", count: summary.urgent_count },
     { key: "soon", count: summary.soon_count },
@@ -211,6 +212,7 @@ export default function Home() {
         items: detected,
         plan: null,
         analyzedAt: new Date().toISOString(),
+        scanNotes: typeof response.notes === "string" ? response.notes.trim().slice(0, 1600) : "",
       }));
       resetPlanControls();
       setUndoItem(null);
@@ -228,12 +230,38 @@ export default function Home() {
     if (file) scan(file);
   }
 
+  function addManualFood(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (disabled || lock.current) return;
+    const entry = new FormData(event.currentTarget);
+    const name = String(entry.get("food") ?? "").trim();
+    const shelf = ZONES.find((zone) => zone === entry.get("zone"));
+    if (!name || !shelf) return;
+    const dayText = String(entry.get("days") ?? "").trim();
+    const days = Number(dayText);
+    if (!Number.isInteger(days) || days < 0 || days > 365) return;
+    const food = withDerived({
+      id: "manual-" + crypto.randomUUID(), name, zone: shelf,
+      quantity: String(entry.get("quantity") ?? "").trim() || "Amount unknown",
+      category: "condiments_other" as const, est_weight_g: 0,
+      center: { x: 0.5, y: 0.5 }, days_left: days,
+      date_source: "typical_shelf_life" as const,
+      evidence: dayText ? "User-entered use-first estimate" : MANUAL_UNKNOWN_DATE,
+      confidence: "low" as const,
+    });
+    setState((before) => ({ ...before, items: [...before.items, food], plan: null }));
+    resetPlanControls();
+    event.currentTarget.reset();
+    setNotice({ kind: "info", text: name + " added to inventory." });
+  }
+
   function updateDays(item: Item, offset: number) {
     if (disabled || lock.current) return;
     setState((before) => ({
       ...before,
       items: before.items.map((candidate) => candidate.id === item.id
-        ? withDerived({ ...candidate, days_left: Math.max(0, candidate.days_left + offset) })
+        ? withDerived({ ...candidate, days_left: Math.max(0, candidate.days_left + offset),
+          evidence: candidate.id.startsWith("manual-") ? "User-entered use-first estimate" : candidate.evidence })
         : candidate),
       plan: null,
     }));
@@ -275,12 +303,16 @@ export default function Home() {
   }
 
   function makePlan() {
-    if (!items.length) return;
+    const usable = estimatedItems.filter((item) => item.days_left > 0);
+    if (!usable.length) {
+      setNotice({ kind: "error", text: "Add a use-first estimate for at least one item before planning meals." });
+      return;
+    }
     void run("plan", async () => {
       // Keep the food and plan on the same source, even if the Demo switch changed after scanning.
       const usingDemo = sampleInventory;
       applyMode(usingDemo);
-      const next = await planMeals(items, preferences.trim()).catch((error: unknown) => {
+      const next = await planMeals(usable, preferences.trim()).catch((error: unknown) => {
         if (!usingDemo) throw error;
         return demoPlan;
       });
@@ -404,6 +436,21 @@ export default function Home() {
         </section>
         <section className="panel inventory-panel" aria-labelledby="inventory-heading">
           <div className="section-top"><h2 id="inventory-heading">Inventory</h2><span className="muted">{items.length} items</span></div>
+          {scanNotes && <div className="mb-3 rounded-lg bg-emerald-50 p-3">
+            <h3>Check these visible packages</h3><p className="muted small whitespace-pre-line break-words">{scanNotes}</p>
+          </div>}
+          <details className="mb-3 rounded-lg border border-emerald-100 p-3">
+            <summary className="font-semibold">Add food manually</summary>
+            <form className="mt-3 grid gap-2" onSubmit={addManualFood}>
+              <label className="grid gap-1 text-sm">Food name<input name="food" required maxLength={80} className="button secondary text-left" disabled={disabled} /></label>
+              <label className="grid gap-1 text-sm">Quantity <input name="quantity" maxLength={60} placeholder="e.g. 1 container" className="button secondary text-left" disabled={disabled} /></label>
+              <label className="grid gap-1 text-sm">Shelf<select name="zone" required defaultValue="" className="button secondary" disabled={disabled}>
+                <option value="">Choose a shelf</option>{ZONES.map((zone) => <option key={zone} value={zone}>{shelfLabel(zone)}</option>)}
+              </select></label>
+              <label className="grid gap-1 text-sm">Use-first estimate in days (optional)<input name="days" type="number" min={0} max={365} step={1} className="button secondary text-left" disabled={disabled} /></label>
+              <button className="button primary justify-self-start" disabled={disabled}>Save food</button>
+            </form>
+          </details>
           <div className="status-overview">{statuses.map(({ key, count }) =>
             <span key={key}><StatusDot status={key} />{count} {STATUS_LABEL[key].toLowerCase()}</span>)}</div>
           {task === "scan" ? <div className="skeleton-list" aria-hidden="true"><i /><i /><i /></div>
@@ -411,8 +458,8 @@ export default function Home() {
             : <ul className="inventory-list">{sorted.map((item) =>
               <li key={item.id} tabIndex={-1} className={focused === item.id ? "food-row highlighted" : "food-row"}
                 ref={(row) => { if (row) itemRows.current.set(item.id, row); else itemRows.current.delete(item.id); }}>
-                <div className="food-top"><div><h3>{item.name}</h3><p>{item.quantity}</p></div><StatusPill status={item.status} /></div>
-                <p className="evidence">{SOURCE_LABEL[item.date_source]}{item.evidence && " · " + item.evidence}</p>
+                <div className="food-top"><div><h3>{item.name}</h3><p>{item.quantity}</p></div>{hasUnknownManualDate(item) ? <span className="status-pill">Needs review</span> : <StatusPill status={item.status} />}</div>
+                <p className="evidence">{item.id.startsWith("manual-") ? "Added manually" : SOURCE_LABEL[item.date_source]}{item.evidence && " · " + item.evidence}</p>
                 <p className="evidence"><strong>Shelf:</strong> {shelfLabel(item.zone)}</p>
                 <div className="food-actions"><div className="stepper">
                   <button type="button" aria-label={"Decrease days left for " + item.name}
@@ -513,7 +560,7 @@ export default function Home() {
       {tab === "Impact" && <>
         <div className="metric-grid">
           {[
-            [summary.item_count, "Items tracked", ""],
+            [items.length, "Items tracked", ""],
             [summary.kg_at_risk, "Food at risk", "kg"],
             [summary.co2e_at_risk_kg, "Estimated CO₂e at risk", "kg"],
             [rescued.kg, "Food rescued so far", "kg"],
