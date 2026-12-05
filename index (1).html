@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fridge First | Alan Demo</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f5ec;color:#20382b;font:16px/1.5 system-ui,sans-serif}main{max-width:930px;padding:24px 16px;margin:auto}header,section{padding:20px;margin-bottom:14px;border-radius:16px}header{background:#234838;color:white}section{border:1px solid #ccd8ca;background:white}h1,h2,h3,p{margin:0 0 10px}h1{font-size:clamp(32px,7vw,60px)}button,input,textarea{font:inherit;padding:8px;border:1px solid #849b8a;border-radius:8px;max-width:100%}button{background:#265940;color:white;cursor:pointer}button:disabled{opacity:.5;cursor:default}label{display:grid;gap:5px}form,.grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));align-items:end}img{display:block;margin-top:12px;max-width:100%;max-height:300px;border-radius:10px}article{padding:12px;background:#eef3ea;border-radius:10px;align-self:stretch}.item{margin:10px 0;padding:10px;border:1px solid #d5ded2;border-radius:8px;align-items:end}textarea{width:100%;resize:vertical}[hidden]{display:none!important}#status{min-height:1.5em}
+</style>
+</head>
+<body><main>
+<header><small>Alan Demo · SDG 12.3</small><h1>Fridge First</h1><p>One photo a day. See what to buy, what to cook, and what to check.</p></header>
+<section>
+<h2>Daily fridge photo</h2>
+<form id="scan">
+<label>Snapshot date<input id="day" type="date" required></label>
+<label>Fridge photo<input id="photo" type="file" accept="image/jpeg,image/png,image/webp" required></label>
+<button id="identify">Identify food</button>
+</form>
+<img id="preview" alt="Uploaded fridge photo" hidden>
+<p id="status" role="status" aria-live="polite"></p>
+</section>
+<section id="review" hidden>
+<h2>Review detected food</h2>
+<p>Check visible quantities and date labels. Leave anything you cannot verify as Unknown.</p>
+<div id="inventory"></div>
+<button id="add" type="button">Add item</button>
+<button id="generate" type="button">Generate Codex report</button>
+</section>
+<section id="report" hidden>
+<h2 id="report-title"></h2><p id="overview"></p>
+<div class="grid" id="sections"></div>
+<button id="download" type="button">Download report</button>
+</section>
+<section><h2>Report history</h2><p id="empty">Completed reports appear here.</p><ul id="history"></ul></section>
+</main><script>
+const el = id => document.getElementById(id);
+const storageKey = 'fridge-first-daily-v1';
+const maxPhotoBytes = 5 * 1024 * 1024;
+const now = new Date();
+el('day').value = new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+let records = [];
+try {
+  const saved = JSON.parse(localStorage.getItem(storageKey) || '[]');
+  if (Array.isArray(saved)) records = saved;
+} catch {}
+let items = [];
+let currentDay = '';
+let visibleReport;
+let previewUrl;
+let busy = false;
+
+function setBusy(value, text) {
+  busy = value;
+  for (const input of document.querySelectorAll('#scan input, #scan button, #review input, #review button, #history button')) input.disabled = value;
+  el('status').textContent = text;
+}
+
+async function request(path, body) {
+  if (location.protocol === 'file:') throw new Error('Start the server from the README and open http://127.0.0.1:8780.');
+  const response = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error || 'Request failed.');
+  return result;
+}
+
+function renderItems() {
+  const list = el('inventory');
+  list.replaceChildren();
+  if (!items.length) list.textContent = 'No food detected. Add items manually if needed.';
+  for (const item of items) {
+    const row = document.createElement('div');
+    row.className = 'grid item';
+    for (const [key, title, max] of [['name', 'Food', 100], ['visibleAmount', 'Visible amount', 100], ['printedDate', 'Printed date label', 100]]) {
+      const label = document.createElement('label');
+      label.textContent = title;
+      const input = document.createElement('input');
+      input.maxLength = max;
+      input.value = item[key];
+      input.addEventListener('input', () => { item[key] = input.value; });
+      label.append(input);
+      row.append(label);
+    }
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.textContent = 'Remove';
+    remove.addEventListener('click', () => {
+      items = items.filter(candidate => candidate !== item);
+      renderItems();
+    });
+    row.append(remove);
+    list.append(row);
+  }
+}
+
+function showReport(record) {
+  visibleReport = record;
+  el('report-title').textContent = 'Fridge report · ' + record.day;
+  el('overview').textContent = record.report.overview;
+  el('sections').replaceChildren();
+  for (const [title, key] of [['Restock', 'restock'], ['Meal ideas', 'meals'], ['Things to verify', 'verify']]) {
+    const card = document.createElement('article');
+    const heading = document.createElement('h3');
+    heading.textContent = title;
+    const list = document.createElement('ul');
+    for (const value of record.report[key].length ? record.report[key] : ['None noted.']) {
+      const line = document.createElement('li');
+      line.textContent = value;
+      list.append(line);
+    }
+    card.append(heading, list);
+    el('sections').append(card);
+  }
+  el('report').hidden = false;
+}
+
+function showHistory() {
+  el('empty').hidden = records.length > 0;
+  el('history').replaceChildren();
+  for (const record of records) {
+    const row = document.createElement('li');
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = record.day;
+    button.disabled = busy;
+    button.addEventListener('click', () => showReport(record));
+    row.append(button);
+    el('history').append(row);
+  }
+}
+
+function readPhoto(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(new Error('Could not read the photo.'));
+    reader.readAsDataURL(file);
+  });
+}
+
+el('scan').addEventListener('submit', async event => {
+  event.preventDefault();
+  if (busy) return;
+  const date = el('day').value;
+  const photo = el('photo').files[0];
+  if (!photo || photo.size > maxPhotoBytes || !['image/jpeg','image/png','image/webp'].includes(photo.type)) {
+    el('status').textContent = 'Choose a JPG, PNG, or WebP photo up to 5 MB.';
+    return;
+  }
+  setBusy(true, 'Identifying visible food…');
+  el('review').hidden = true;
+  el('report').hidden = true;
+  if (previewUrl) URL.revokeObjectURL(previewUrl);
+  previewUrl = URL.createObjectURL(photo);
+  el('preview').src = previewUrl;
+  el('preview').hidden = false;
+  try {
+    const result = await request('/api/identify', { image: await readPhoto(photo) });
+    currentDay = date;
+    items = result.items;
+    renderItems();
+    el('review').hidden = false;
+    setBusy(false, 'Review the detections for ' + date + ', then generate a report.');
+  } catch (error) {
+    setBusy(false, error.message);
+  }
+});
+
+el('add').addEventListener('click', () => {
+  items.push({ name: '', visibleAmount: 'Unknown', printedDate: 'Unknown' });
+  renderItems();
+});
+
+el('generate').addEventListener('click', async () => {
+  if (busy || !currentDay) return;
+  const confirmed = items.filter(item => item.name.trim()).map(item => ({
+    name: item.name.trim(),
+    visibleAmount: item.visibleAmount.trim() || 'Unknown',
+    printedDate: item.printedDate.trim() || 'Unknown'
+  }));
+  const history = records.filter(record => record.day < currentDay).slice(0, 14).map(({ day, items }) => ({ day, items }));
+  setBusy(true, 'Codex is preparing your report…');
+  try {
+    const { report } = await request('/api/report', { day: currentDay, items: confirmed, history });
+    const record = { day: currentDay, items: confirmed, report };
+    records = [record, ...records.filter(entry => entry.day !== currentDay)].sort((a, b) => b.day.localeCompare(a.day));
+    showReport(record);
+    let message = 'Report saved to this browser.';
+    try { localStorage.setItem(storageKey, JSON.stringify(records)); }
+    catch { message = 'Report ready. Browser storage is unavailable, so download a copy.'; }
+    setBusy(false, message);
+    showHistory();
+  } catch (error) {
+    setBusy(false, error.message);
+  }
+});
+
+el('download').addEventListener('click', () => {
+  const { day, report } = visibleReport;
+  const text = ['# Fridge report — ' + day, '', report.overview];
+  for (const [title, key] of [['Restock', 'restock'], ['Meal ideas', 'meals'], ['Things to verify', 'verify']]) {
+    text.push('', '## ' + title, ...report[key].map(value => '- ' + value));
+  }
+  const url = URL.createObjectURL(new Blob([text.join('\n')], { type: 'text/markdown;charset=utf-8' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'fridge-report-' + day + '.md';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+});
+showHistory();
+</script></body></html>
