@@ -8,6 +8,7 @@ import {
   analyzeFridge, buildReminders, DEMO_PHOTO_URL, isDemoMode,
   planMeals, resizeImage, scheduleReminders, setDemoMode, urlToDataUrl,
 } from "@/lib/api";
+import { mealCalendar } from "@/components/ui/calendar";
 import { STATUS_COLORS, summarize, withDerived } from "@/lib/rules";
 import { useFridgeStore, validItems, validPlan } from "@/lib/store";
 import type { Item, PlanResponse, Status } from "@/lib/types";
@@ -300,6 +301,20 @@ export default function Home() {
     });
   }
 
+  function downloadCalendar() {
+    if (!plan) return;
+    const calendar = mealCalendar(plan, items);
+    const url = URL.createObjectURL(new Blob([calendar], { type: "text/calendar;charset=utf-8" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "fridgetwin-dinner-plan.ics";
+    document.body.append(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
+    setNotice({ kind: "info", text: "Calendar export ready. Import the .ics file into your calendar." });
+  }
+
   function selectItem(id: string) {
     setFocused(id);
     const row = itemRows.current.get(id);
@@ -428,9 +443,15 @@ export default function Home() {
               <section className="panel plan-total"><h2>Make the most of this plan</h2>
                 <p><strong>{number.format(plan.total_co2e_rescued_kg)} kg CO₂e</strong> potentially rescued</p>
                 <p>{plan.tip}</p>
-                <button className="button primary" disabled={disabled || sent || attempted} type="button" onClick={sendReminders}>
-                  {sent ? "Reminders scheduled" : "Schedule reminders"}
-                </button>
+                <div className="actions">
+                  <button className="button primary" disabled={disabled || sent || attempted} type="button" onClick={sendReminders}>
+                    {sent ? "Reminders scheduled" : "Schedule reminders"}
+                  </button>
+                  <button className="button secondary" disabled={disabled} type="button" onClick={downloadCalendar}>
+                    Download calendar (.ics)
+                  </button>
+                </div>
+                <p className="small muted">Calendar export adds one event per dinner at 5:00 PM local time, starting today.</p>
                 {attempted && !sent && <button className="button text-button" type="button" disabled={disabled}
                   onClick={() => { setAttempted(false); setNotice({ kind: "info", text: "Check your phone before retrying. A previous attempt may have sent some reminders." }); }}>
                   Enable retry
